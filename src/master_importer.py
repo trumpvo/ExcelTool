@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from openpyxl import load_workbook
+
+from src.core.xlsx_safe import tolerant
 from openpyxl.utils import column_index_from_string
 
 from src.config import (
@@ -85,6 +87,7 @@ def _assert_no_uncached_formula(path: Path, sheet: str, col_idx: Dict[str, int],
         wb_f.close()
 
 
+@tolerant
 def read_master(path: Path, sheet: str = MASTER_SHEET,
                 start_row: int = MASTER_START_ROW,
                 column_map: Optional[Dict[str, str]] = None

@@ -13,6 +13,7 @@ from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from src.core.normalize import clean_ws
+from src.core.xlsx_safe import tolerant
 
 ERROR_CELLS = {"#N/A", "#REF!", "#VALUE!", "#DIV/0!", "#NAME?", "#NULL!", "#NUM!"}
 
@@ -25,6 +26,7 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
+@tolerant
 def list_sheets(path: Path) -> List[str]:
     """Tên các sheet — để đổ vào dropdown trên UI."""
     wb = load_workbook(path, read_only=True, data_only=True)
@@ -34,6 +36,7 @@ def list_sheets(path: Path) -> List[str]:
         wb.close()
 
 
+@tolerant
 def peek(path: Path, sheet: str, n_rows: int = 12,
          max_cols: int = 30) -> Tuple[List[str], List[List[str]]]:
     """Xem trước đầu sheet: (nhãn cột A,B,C..., các dòng đầu).
@@ -56,6 +59,7 @@ def peek(path: Path, sheet: str, n_rows: int = 12,
         wb.close()
 
 
+@tolerant
 def guess_columns(path: Path, sheet: str, header_row: int = 1
                   ) -> Dict[str, Optional[str]]:
     """Đoán cột hoạt chất / hàm lượng từ tiêu đề. Chỉ là GỢI Ý — user xác nhận."""
@@ -84,6 +88,7 @@ def guess_columns(path: Path, sheet: str, header_row: int = 1
         wb.close()
 
 
+@tolerant
 def read_rows(path: Path, sheet: str, column_map: Dict[str, str],
               start_row: int) -> List[dict]:
     """Đọc data theo mapping cột. Trả list dict + SourceRow.

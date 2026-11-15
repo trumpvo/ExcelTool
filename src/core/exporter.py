@@ -91,7 +91,16 @@ def export_with_template(results: Sequence[MatchResult], template_path: Path,
     if not template_path.exists():
         raise ExportError(f"Không thấy template: {template_path}")
 
-    wb = load_workbook(template_path)
+    try:
+        wb = load_workbook(template_path)
+    except (ValueError, TypeError):
+        # template có phần trang trí hỏng (vd danh sách thả xuống sai errorStyle): mở bản đã gỡ phần đó.
+        # Kết quả xuất sẽ không còn danh sách thả xuống / định dạng có điều kiện của template.
+        from src.core.xlsx_safe import sanitized_copy
+        clean = sanitized_copy(template_path)
+        if clean is None:
+            raise
+        wb = load_workbook(clean)
     ws = wb[sheet] if sheet else wb.active
 
     # --- xác định cột nào ghi trường nào ------------------------

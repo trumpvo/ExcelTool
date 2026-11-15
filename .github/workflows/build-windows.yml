@@ -5,8 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Phien ban (vd 0.3.0)"
-        default: "0.3.0"
+        description: "Phien ban (vd 0.3.1)"
+        default: "0.3.1"
   push:
     tags: ["v*"]
 jobs:
@@ -19,7 +19,7 @@ jobs:
           python-version: "3.9"
       - name: Build
         shell: cmd
-        run: scripts\build_windows.bat ${{ github.event.inputs.version || '0.3.0' }}
+        run: scripts\build_windows.bat ${{ github.event.inputs.version || '0.3.1' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ToolExcel-windows-x64
