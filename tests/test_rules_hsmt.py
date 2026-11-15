@@ -1,6 +1,6 @@
 """Test các luật rút ra từ file input thật (HSMT).
 
-Mọi ca test dưới đây lấy nguyên văn từ /Users/trungvo/Downloads/HSMT.xlsx
+Mọi ca test dưới đây lấy nguyên văn từ file HSMT.xlsx mẫu
 sheet "BẢNG PHẠM VI CUNG CẤP, TIẾN ĐỘ " và từ products.xlsx.
 """
 from decimal import Decimal

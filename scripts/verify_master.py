@@ -81,5 +81,5 @@ def main(xlsx: Path) -> int:
 
 
 if __name__ == "__main__":
-    xlsx = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/Users/trungvo/Downloads/products.xlsx")
+    xlsx = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("products.xlsx")
     raise SystemExit(main(xlsx))
