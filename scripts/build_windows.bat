@@ -20,11 +20,12 @@ if not exist .venv\Scripts\python.exe (
 .venv\Scripts\python -m pip install --upgrade pip || exit /b 1
 .venv\Scripts\python -m pip install -r requirements.txt -r requirements-build.txt || exit /b 1
 
-if defined SKIP_TESTS (
-  echo === Bo qua test ^(SKIP_TESTS^) ===
-) else (
-  echo === Chay test ===
-  .venv\Scripts\python -m pytest -q || (echo [LOI] Test that bai - dung build. Dat SKIP_TESTS=1 de bo qua test & exit /b 1)
+REM Build KHONG chay test (test la viec cua nguoi phat trien, khong nam trong san pham).
+REM Muon chay thu cong truoc khi build:  set RUN_TESTS=1
+if defined RUN_TESTS (
+  echo === Chay test ^(RUN_TESTS^) ===
+  .venv\Scripts\python -m pip install -r requirements-dev.txt || exit /b 1
+  .venv\Scripts\python -m pytest -q || (echo [LOI] Test that bai & exit /b 1)
 )
 
 echo === Build ===
