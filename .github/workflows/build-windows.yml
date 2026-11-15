@@ -1,0 +1,26 @@
+# Build ban Windows tren may chu Windows cua GitHub (khong can may Windows rieng).
+# Chay: tab Actions -> "Build Windows" -> Run workflow. Ket qua: muc Artifacts cua lan chay.
+name: Build Windows
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Phien ban (vd 0.3.0)"
+        default: "0.3.0"
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Build
+        shell: cmd
+        run: scripts\build_windows.bat ${{ github.event.inputs.version || '0.3.0' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ToolExcel-windows-x64
+          path: dist/ToolExcel-*-windows-x64.zip

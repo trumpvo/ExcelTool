@@ -1,0 +1,2 @@
+# chỉ cần khi đóng gói bản release
+pyinstaller>=6.10,<7

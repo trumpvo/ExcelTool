@@ -1,0 +1,19 @@
+*.pyc
+.DS_Store
+.pytest_cache/
+.venv/
+__pycache__/
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/raw/
+reports/
+secrets.toml
+dist/
+build/
+
+# KHÔNG BAO GIỜ commit: có thể chứa API key / dữ liệu người dùng
+config.json
+config.json.bad
+data/*.db-shm
+*.zip
