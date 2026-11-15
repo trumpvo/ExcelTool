@@ -17,3 +17,12 @@ config.json
 config.json.bad
 data/*.db-shm
 *.zip
+
+# web: công cụ cục bộ, dữ liệu thật của người dùng, bản build
+.tools/
+web/golden/local/
+web/dist/
+web/index.html
+# golden sinh lại được bằng web/tools/make_golden.py (chỉ giữ test_calls.json)
+web/golden/*.json
+!web/golden/test_calls.json

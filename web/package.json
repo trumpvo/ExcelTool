@@ -1,0 +1,12 @@
+{
+  "name": "toolexcel-web",
+  "version": "0.4.0",
+  "private": true,
+  "description": "ToolExcel bản HTML chạy offline (mở bằng Edge/Chrome, không cần cài đặt).",
+  "scripts": {
+    "build": "node build.mjs",
+    "golden": "node tests/golden.cjs",
+    "golden:local": "node tests/golden.cjs --local",
+    "test": "node --test tests/"
+  }
+}

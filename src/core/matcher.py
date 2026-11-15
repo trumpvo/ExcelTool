@@ -519,7 +519,10 @@ def match_row(row: ParsedRow, index: MasterIndex,
     # tiên quyết -> điểm; ưu tiên 1 -> mốc quy đổi; ưu tiên 2 -> quy cách
     # Cùng điểm thì ứng viên KHÔNG cần duyệt đứng trước: khớp chắc chắn không bị rule đặc thù lấn át.
     # Khớp NỚI (tổng vs nồng độ, có check_notes) luôn đứng sau khớp chính xác cùng điểm.
-    cands.sort(key=lambda c: (-c.score, c.needs_review, bool(c.check_notes), -c.eq_rank, -c.pack_rank))
+    # Hoà tuyệt đối -> mã sản phẩm tăng dần. Không có khoá này, thứ tự phụ thuộc thứ tự duyệt set
+    # trong candidates_for (đổi theo PYTHONHASHSEED) -> cùng dữ liệu, mỗi lần chạy ra mã khác.
+    cands.sort(key=lambda c: (-c.score, c.needs_review, bool(c.check_notes), -c.eq_rank, -c.pack_rank,
+                              c.product_code))
     res.candidates = cands[:top_n]
 
     if not cands or cands[0].score < th_review:

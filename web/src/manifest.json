@@ -1,0 +1,42 @@
+{
+  "_comment": "Thứ tự nạp script. tests/load.cjs và build.mjs đều đọc file này. Thêm file mới thì thêm vào đây.",
+  "vendor": [
+    "vendor/decimal.js",
+    "vendor/xlsx.full.min.js",
+    "vendor/exceljs.min.js",
+    "vendor/jszip.min.js"
+  ],
+  "core": [
+    "src/core/ns.js",
+    "src/core/normalize.js",
+    "src/core/tiering.js",
+    "src/core/models.js",
+    "src/core/parser.js",
+    "src/core/special_rules.js",
+    "src/core/matcher.js",
+    "src/core/master_store.js",
+    "src/core/master_normalizer.js",
+    "src/core/alias_store.js"
+  ],
+  "app": [
+    "data/seed.js",
+    "src/app/xlsx_safe.js",
+    "src/app/excel_reader.js",
+    "src/app/master_importer.js",
+    "src/app/exporter.js",
+    "src/app/store.js",
+    "src/app/pipeline.js",
+    "src/app/app.js"
+  ],
+  "ui": [
+    "src/ui/style.js",
+    "src/ui/table.js",
+    "src/ui/tab_compare.js",
+    "src/ui/tab_master.js",
+    "src/ui/tab_settings.js",
+    "src/ui/main.js"
+  ],
+  "css": [
+    "src/ui/styles.css"
+  ]
+}

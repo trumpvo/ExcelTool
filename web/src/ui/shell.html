@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="tx-build" content="@VERSION@">
+<title>ToolExcel — Đối chiếu dữ liệu với Master Data</title>
+<!--@CSS-->
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">ToolExcel</div>
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab active" role="tab" data-tab="compare" aria-selected="true">Đối chiếu</button>
+      <button type="button" class="tab" role="tab" data-tab="master" aria-selected="false">Master data</button>
+      <button type="button" class="tab" role="tab" data-tab="settings" aria-selected="false">Cấu hình</button>
+    </nav>
+    <div class="grow"></div>
+    <div class="version" title="Phiên bản">@VERSION@</div>
+  </header>
+  <div id="errbar" hidden></div>
+  <main>
+    <section id="pane-compare" class="pane active" role="tabpanel"></section>
+    <section id="pane-master" class="pane" role="tabpanel"></section>
+    <section id="pane-settings" class="pane" role="tabpanel"></section>
+    <div id="loading" class="loading"><div class="spinner"></div><div id="loading-text">Đang tải dữ liệu…</div></div>
+  </main>
+  <footer id="statusbar">Đang khởi động…</footer>
+</div>
+<noscript><p style="padding:20px">Trang này cần JavaScript. Hãy mở bằng Microsoft Edge hoặc Google Chrome.</p></noscript>
+<!--@SCRIPTS-->
+</body>
+</html>
