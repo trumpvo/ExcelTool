@@ -69,26 +69,25 @@ def test_hai_thuoc_khac_nhau_khong_bao_gio_khop():
 class TestInputIncomplete:
     """Input thiếu thông tin phải báo rõ, KHÔNG được gộp vào NO_MATCH."""
 
-    def _run(self, d, e):
+    def _run(self, conn, d, e):
         from src.core.matcher import MasterIndex, match_row
         from src.core.parser import parse_row
-        from src.db import connect
-        idx = MasterIndex.from_db(connect())
+        idx = MasterIndex.from_db(conn)
         return match_row(parse_row(0, 1, d, e), idx, 0.9, 0.6)
 
-    def test_thieu_ham_luong_ten_co_trong_master(self):
+    def test_thieu_ham_luong_ten_co_trong_master(self, master_conn):
         from src.core.models import ST_INCOMPLETE
-        r = self._run("Amlodipin", "")
+        r = self._run(master_conn, "Amlodipin", "")
         assert r.status == ST_INCOMPLETE
         assert r.warnings[0].startswith("INPUT THIẾU HÀM LƯỢNG")
         assert "có trong master" in r.warnings[0]
         assert r.final_label() == "INPUT THIẾU THÔNG TIN"
 
-    def test_thieu_ham_luong_ten_khong_co_trong_master(self):
+    def test_thieu_ham_luong_ten_khong_co_trong_master(self, master_conn):
         from src.core.models import ST_INCOMPLETE
-        r = self._run("Bacillus clausii", "2 tỷ bào tử/g")
+        r = self._run(master_conn, "Bacillus clausii", "2 tỷ bào tử/g")
         assert r.status == ST_INCOMPLETE
 
-    def test_du_thong_tin_van_no_match_binh_thuong(self):
+    def test_du_thong_tin_van_no_match_binh_thuong(self, master_conn):
         from src.core.models import ST_NO_MATCH
-        assert self._run("Amlodipin", "10mg").status == ST_FOUND
+        assert self._run(master_conn, "Amlodipin", "10mg").status == ST_FOUND
