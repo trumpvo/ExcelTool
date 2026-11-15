@@ -49,7 +49,8 @@ def products_hash(conn: sqlite3.Connection) -> str:
 
 def rules_hash() -> str:
     try:
-        return hashlib.sha256(RULES_PATH.read_bytes()).hexdigest()
+        # chuẩn hoá CRLF -> LF: cùng một nội dung thì cùng mã băm dù checkout trên Windows hay macOS
+        return hashlib.sha256(RULES_PATH.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     except OSError:
         return "missing"
 

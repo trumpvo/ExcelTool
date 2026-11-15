@@ -1,0 +1,12 @@
+# Giữ kết thúc dòng ổn định giữa macOS và Windows (runner Windows mặc định đổi LF -> CRLF khi checkout)
+* text=auto
+*.py text eol=lf
+*.json text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+# file nhị phân: tuyệt đối không được đổi kiểu xuống dòng (DB hạt giống sẽ hỏng)
+*.db binary
+*.xlsx binary
+*.zip binary

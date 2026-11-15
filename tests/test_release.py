@@ -93,3 +93,28 @@ class TestChayKhiChuaCoApiKey:
         from src.db import connect, init_schema
         conn = connect(tmp_path / "t.db"); init_schema(conn)
         assert AiResolver(conn, s.resolve_api_key(), s.model, 40, 1000).available is False
+
+
+class TestKhongPhuThuocKieuXuongDong:
+    def test_rules_hash_nhu_nhau_tren_lf_va_crlf(self, tmp_path, monkeypatch):
+        """Runner Windows checkout file bằng CRLF — không được làm DB hạt giống bị coi là 'cũ'."""
+        import src.core.master_store as ms
+        lf = tmp_path / "lf.json"; crlf = tmp_path / "crlf.json"
+        lf.write_bytes(b'{\n  "a": 1\n}\n')
+        crlf.write_bytes(b'{\r\n  "a": 1\r\n}\r\n')
+        monkeypatch.setattr(ms, "RULES_PATH", lf); h1 = ms.rules_hash()
+        monkeypatch.setattr(ms, "RULES_PATH", crlf); h2 = ms.rules_hash()
+        assert h1 == h2
+
+    def test_seed_van_hop_le_voi_ban_crlf_cua_special_rules(self, tmp_path, monkeypatch):
+        import sqlite3
+        import src.core.master_store as ms
+        seed = Path(__file__).resolve().parent.parent / "packaging" / "seed" / "toolexcel.db"
+        if not seed.exists():
+            pytest.skip("chưa có DB hạt giống")
+        rules = Path(__file__).resolve().parent.parent / "special_rules.json"
+        crlf = tmp_path / "special_rules.json"
+        crlf.write_bytes(rules.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        monkeypatch.setattr(ms, "RULES_PATH", crlf)
+        c = sqlite3.connect(seed); c.row_factory = sqlite3.Row
+        assert ms.stale_reasons(c) == []
