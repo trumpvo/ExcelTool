@@ -10,8 +10,11 @@
   const MAX_ROWS = 3000;
   const PARSE_VN = { OK: "Tốt", NEEDS_REVIEW: "Cần duyệt", NO_DATA: "Không có dữ liệu" };
   const PARSE_BG = { NEEDS_REVIEW: "#ffe49a", NO_DATA: "#e4e4e7" };
-  const COLS = [["ProductCode", 112], ["ProductName", 260], ["ActiveIngredient", 260], ["Strength", 150],
+  const COLS = [["Mã Sản Phẩm", 112], ["Tên Sản Phẩm", 260], ["Tên Hoạt Chất", 260], ["Nồng độ - Hàm lượng", 150],
     ["Sau bóc tách", 300, true], ["Bóc tách", 120]];
+  // Bấm đúp để sửa — CHỈ 3 cột này (người dùng chốt 2026-11-24); cột khác không sửa được.
+  const EDIT_FIELD = { 1: "ProductName", 2: "ActiveIngredient", 3: "Strength" };
+  const FIELD_LABEL = { ProductName: "Tên Sản Phẩm", ActiveIngredient: "Tên Hoạt Chất", Strength: "Nồng độ - Hàm lượng" };
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const str = (v) => (v === null || v === undefined ? "" : String(v));
 
@@ -22,6 +25,8 @@
       this.fileName = "";
       this.rows = [];
       this._timer = 0;
+      this.pending = new Map();      // ProductCode -> {field: giá trị mới} — đã sửa, chưa Update
+      this.editor = null;
       this._build();
     }
 
@@ -42,11 +47,22 @@
       this.lbCount = el("span", { class: "muted" });
       r.appendChild(el("div", { class: "row search" }, this.edAi, this.edSt, this.lbCount));
 
+      // --- thanh sửa: chỉ hiện khi có ô đã sửa chưa lưu ------------
+      this.lbEdit = el("span", { class: "edit-msg" });
+      this.btnUpdate = button("Update", () => this._update(), "primary");
+      this.btnCancelEdit = button("Huỷ", () => this._cancelEdits());
+      this.editBar = el("div", { class: "row edit-bar" }, this.lbEdit, el("span", { class: "grow" }),
+        this.btnCancelEdit, this.btnUpdate);
+      this.editBar.hidden = true;
+      r.appendChild(this.editBar);
+
       this.vt = new UI.table.VTable({
         columns: COLS.map(([t, w, s]) => ({ title: t, width: w, stretch: !!s })),
         rowHeight: 26,
         emptyText: "Không có sản phẩm nào.",
         renderRow: (i, rowEl, cells) => this._renderRow(i, rowEl, cells),
+        onActivate: (i, col) => { if (EDIT_FIELD[col]) this._openEditor(i, col); },
+        onCurrent: () => this._closeEditor(true),
       });
       r.appendChild(el("div", { class: "grow-box" }, this.vt.root));
     }
@@ -75,7 +91,8 @@
       r2.append(el("span", { class: "grow" }), this.btnImp);
       const hint = el("div", { class: "muted small",
         text: "Cập nhật tại chỗ theo ProductCode: sản phẩm mới được thêm, sản phẩm đổi dữ liệu được sửa, " +
-          "sản phẩm không còn trong file bị xoá. Các dòng đã duyệt tay được giữ nguyên." });
+          "sản phẩm không còn trong file bị xoá. Nạp lại từ file sẽ GHI ĐÈ các chỗ đã sửa tay trên bảng bên dưới. " +
+          "Bấm đúp vào ô Tên Sản Phẩm / Tên Hoạt Chất / Nồng độ - Hàm lượng để sửa." });
       return el("div", { class: "card" }, r1, r2, hint);
     }
 
@@ -192,10 +209,22 @@
       this.vt.body.scrollTop = 0;
       this.vt.setKeys(rows.map((_r, i) => i));
     }
+    _value(r, field) {
+      const p = this.pending.get(r.ProductCode);
+      return p && has(p, field) ? p[field] : r[field];
+    }
     _renderRow(i, rowEl, cells) {
       const r = this.rows[this.vt.keyAt(i)];
-      const vals = [r.ProductCode, r.ProductName, r.ActiveIngredient, r.Strength, str(r.Parsed).slice(0, 220)];
-      vals.forEach((v, j) => { cells[j].textContent = str(v); cells[j].title = str(v); });
+      const p = this.pending.get(r.ProductCode);
+      const vals = [r.ProductCode, this._value(r, "ProductName"), this._value(r, "ActiveIngredient"),
+        this._value(r, "Strength"), str(r.Parsed).slice(0, 220)];
+      vals.forEach((v, j) => {
+        cells[j].textContent = str(v);
+        const edited = !!p && has(EDIT_FIELD, j) && has(p, EDIT_FIELD[j]);
+        cells[j].classList.toggle("edited", edited);
+        cells[j].classList.toggle("editable", has(EDIT_FIELD, j));
+        cells[j].title = edited ? `Đã sửa, chưa Update. Giá trị cũ: ${str(r[EDIT_FIELD[j]]) || "(trống)"}` : str(v);
+      });
       let status = has(PARSE_VN, r.Status) ? PARSE_VN[r.Status] : "—";
       if (r.IsSpecial) status = "Rule đặc thù";
       const c = cells[5];
@@ -204,11 +233,104 @@
       c.style.background = !r.IsSpecial && has(PARSE_BG, r.Status) ? PARSE_BG[r.Status] : "";
     }
 
+    // ---------------------------------------------------------- sửa tay
+    _openEditor(i, col) {
+      const field = EDIT_FIELD[col];
+      const r = this.rows[this.vt.keyAt(i)];
+      if (!field || !r) return;
+      this._closeEditor(true);
+      this.vt.scrollTo(i);
+      const rowEl = this.vt.rowEl(i);
+      if (!rowEl) return;
+      const cell = rowEl._cells[col];
+      const inp = el("input", { type: "text", class: "vt-editor" });
+      inp.value = str(this._value(r, field));
+      let done = false;
+      const commit = (apply) => {
+        if (done) return;
+        done = true;
+        this.editor = null;
+        inp.remove();
+        if (apply) this._setPending(r, field, inp.value);
+        this.vt.refresh();
+      };
+      inp.addEventListener("keydown", (ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Escape") { ev.preventDefault(); commit(false); this.vt.focus(); }
+        else if (ev.key === "Enter") { ev.preventDefault(); commit(true); this.vt.focus(); }
+      });
+      inp.addEventListener("blur", () => commit(true));
+      inp.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      inp.addEventListener("dblclick", (ev) => ev.stopPropagation());
+      cell.appendChild(inp);
+      this.editor = { commit };
+      inp.focus();
+      inp.select();
+    }
+    _closeEditor(apply) { if (this.editor) this.editor.commit(apply); }
+
+    _setPending(r, field, raw) {
+      const code = r.ProductCode;
+      const p = Object.assign({}, this.pending.get(code) || {});
+      // so với giá trị gốc sau khi làm sạch khoảng trắng: sửa về như cũ = không sửa
+      const v = TX.master_importer.clean(raw);
+      if ((r[field] ?? null) === v) delete p[field]; else p[field] = v === null ? "" : v;
+      if (Object.keys(p).length) this.pending.set(code, p); else this.pending.delete(code);
+      this._syncEditBar();
+    }
+    _syncEditBar() {
+      const n = [...this.pending.values()].reduce((a, p) => a + Object.keys(p).length, 0);
+      this.editBar.hidden = n === 0;
+      this.lbEdit.textContent = n ? `Đã sửa ${n} ô ở ${this.pending.size} sản phẩm — chưa lưu. ` +
+        "Bấm Update để lưu và bóc tách lại." : "";
+    }
+    _cancelEdits() {
+      this._closeEditor(false);
+      this.pending.clear();
+      this._syncEditBar();
+      this.vt.refresh();
+    }
+    async _update() {
+      this._closeEditor(true);
+      if (!this.pending.size) return;
+      const changes = [...this.pending].map(([code, p]) => Object.assign({ ProductCode: code }, p));
+      const b = D.busy("Đang cập nhật và bóc tách lại master…");
+      let res;
+      try {
+        await new Promise((ok) => setTimeout(ok, 0));
+        res = await TX.app.updateProducts(changes);
+      } catch (e) {
+        b.close();
+        return D.error("Cập nhật thất bại", D.errText(e) + "\n\nCác ô đã sửa vẫn được giữ để bạn chỉnh lại.");
+      }
+      b.close();
+      this.pending.clear();
+      this._syncEditBar();
+      this.refresh();
+      const lines = res.edits.map((e) => `${e.ProductCode} · ${FIELD_LABEL[e.field]}: ${str(e.before) || "(trống)"} → ${str(e.after) || "(trống)"}`);
+      if (this.log) { this.log.hidden = false; this.log.textContent = `Đã cập nhật ${res.updated} sản phẩm:\n` + lines.join("\n"); }
+      D.toast(`Đã cập nhật ${res.updated} sản phẩm. Chạy lại "Xử lý" ở tab Đối chiếu để áp dụng cho kết quả.`, "ok");
+    }
+
     debugApi() {
       return {
         loadMaster: (name, ab) => this._load(ab, name),
         importMaster: (skipConfirm) => this._import(skipConfirm),
         setSearch: (ai, st) => { this.edAi.value = ai || ""; this.edSt.value = st || ""; this.search(); },
+        editCell: (i, col, value) => {           // giả lập: bấm đúp ô -> gõ -> Enter
+          this.vt.select(i);
+          this._openEditor(i, col);
+          if (!this.editor) return false;
+          const inp = this.vt.rowEl(i)._cells[col].querySelector("input");
+          inp.value = value;
+          inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+          return true;
+        },
+        editorOpenAt: (i, col) => { this._openEditor(i, col); const ok = !!this.editor; this._closeEditor(false); return ok; },
+        editBarShown: () => !this.editBar.hidden,
+        update: () => this._update(),
+        rowAt: (i) => this.rows[this.vt.keyAt(i)],
+        headers: () => COLS.map((c) => c[0]),
         masterState: () => ({ stat: this.lbStat.textContent, health: this.lbHealth.textContent,
           count: this.lbCount.textContent, log: this.log.textContent, rows: this.rows.length }),
       };

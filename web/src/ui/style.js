@@ -13,7 +13,9 @@
     ST_NO_MATCH = "NO_MATCH", ST_ERROR = "ERROR";
 
   // Thứ tự NHÓM khi sắp xếp mặc định: chắc chắn nhất lên trước, lỗi xuống cuối
-  const STATUS_ORDER = [ST_MATCH, ST_REVIEW, ST_FOUND, ST_INCOMPLETE, ST_NO_MATCH, ST_ERROR];
+  // Giao diện chỉ còn 4 nhóm (style.py). Lõi vẫn giữ 6 trạng thái — xem view_status.
+  const STATUS_ORDER = [ST_MATCH, ST_REVIEW, ST_NO_MATCH, ST_ERROR];
+  const MERGED_INTO = { [ST_FOUND]: ST_REVIEW, [ST_INCOMPLETE]: ST_NO_MATCH };
   const STATUS_RANK = {};
   STATUS_ORDER.forEach((s, i) => { STATUS_RANK[s] = i; });
 
@@ -32,12 +34,23 @@
 
   const _FINAL_VN = {
     [ST_MATCH]: "Khớp", [ST_NO_MATCH]: "Không khớp", [ST_ERROR]: "Lỗi",
-    "TÌM THẤY TÊN – CẦN ĐÁNH GIÁ": "Chờ đánh giá", "CHỜ XÁC NHẬN": "Chờ xác nhận",
-    "INPUT THIẾU THÔNG TIN": "Thiếu thông tin", "ĐÃ XÁC NHẬN": "Đã xác nhận",
+    "TÌM THẤY TÊN – CẦN ĐÁNH GIÁ": "Chờ xác nhận", "CHỜ XÁC NHẬN": "Chờ xác nhận",
+    "INPUT THIẾU THÔNG TIN": "Không khớp", "ĐÃ XÁC NHẬN": "Đã xác nhận",
     "ĐÃ LOẠI": "Đã loại", "ĐỂ SAU": "Để sau",
   };
 
   /** Mã trạng thái -> nhãn có biểu tượng. Mã lạ giữ nguyên. */
+  /** Trạng thái để HIỂN THỊ / gom nhóm / lọc / đếm (style.py: view_status).
+   *  Người dùng Xác nhận -> Khớp; Loại -> Không khớp. Trạng thái gốc (res.status) giữ nguyên cho file xuất
+   *  và để "Bỏ quyết định" đưa dòng về nhóm cũ. */
+  function view_status(res) {
+    if (res.status === ST_REVIEW || res.status === ST_FOUND || res.status === ST_NO_MATCH) {
+      if (res.review_decision === "ACCEPT") return ST_MATCH;
+      if (res.review_decision === "REJECT") return ST_NO_MATCH;
+    }
+    return Object.prototype.hasOwnProperty.call(MERGED_INTO, res.status) ? MERGED_INTO[res.status] : res.status;
+  }
+
   function vn_status(code) {
     const i = Object.prototype.hasOwnProperty.call(STATUS_INFO, code) ? STATUS_INFO[code] : null;
     return i ? `${i.icon} ${i.label}` : (code == null ? "" : String(code));
@@ -76,7 +89,7 @@
   UI.style = {
     ST_MATCH, ST_REVIEW, ST_FOUND, ST_INCOMPLETE, ST_NO_MATCH, ST_ERROR,
     STATUS_ORDER, STATUS_RANK, STATUS_INFO, CONFIRMED_BG, REJECTED_BG,
-    vn_status, vn_final, vn_warning,
+    vn_status, vn_final, vn_warning, view_status,
   };
   if (M && M.ST_FOUND !== ST_FOUND) console.warn("TX.models và ui/style.js lệch mã trạng thái");
 

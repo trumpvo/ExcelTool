@@ -30,7 +30,7 @@ from src.ui import style as s
 d = json.loads(sys.stdin.read())
 print(json.dumps({
   "order": s.STATUS_ORDER, "info": s.STATUS_INFO, "confirmed": s.CONFIRMED_BG, "rejected": s.REJECTED_BG,
-  "status": {c: s.vn_status(c) for c in s.STATUS_ORDER + ["XYZ"]},
+  "status": {c: s.vn_status(c) for c in list(s.STATUS_INFO) + ["XYZ"]},
   "final": {f: s.vn_final(f) for f in d["finals"]},
   "warn": [s.vn_warning(w) for w in d["warns"]],
 }, ensure_ascii=False))`;
@@ -56,5 +56,12 @@ test("style.js khớp style.py", (t) => {
 
 test("mã trạng thái trùng TX.models", () => {
   const M = TX.models;
-  assert.deepStrictEqual(S.STATUS_ORDER, [M.ST_MATCH, M.ST_REVIEW, M.ST_FOUND, M.ST_INCOMPLETE, M.ST_NO_MATCH, M.ST_ERROR]);
+  assert.deepStrictEqual(S.STATUS_ORDER, [M.ST_MATCH, M.ST_REVIEW, M.ST_NO_MATCH, M.ST_ERROR]);
+  // 6 trạng thái lõi đều có nhãn/màu; 2 trạng thái gộp hiển thị theo nhóm đích
+  for (const st of [M.ST_MATCH, M.ST_REVIEW, M.ST_FOUND, M.ST_INCOMPLETE, M.ST_NO_MATCH, M.ST_ERROR]) assert.ok(S.STATUS_INFO[st], st);
+  const r = (status, review_decision = null) => ({ status, review_decision });
+  assert.strictEqual(S.view_status(r(M.ST_FOUND)), M.ST_REVIEW);
+  assert.strictEqual(S.view_status(r(M.ST_INCOMPLETE)), M.ST_NO_MATCH);
+  assert.strictEqual(S.view_status(r(M.ST_FOUND, "ACCEPT")), M.ST_MATCH);
+  assert.strictEqual(S.view_status(r(M.ST_REVIEW, "REJECT")), M.ST_NO_MATCH);
 });

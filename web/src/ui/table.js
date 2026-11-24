@@ -3,7 +3,7 @@
  * VTable: chỉ dựng DOM cho các dòng đang nhìn thấy (cuộn mượt với vài nghìn dòng), tiêu đề dính,
  *         kéo đổi độ rộng cột, chọn dòng (Ctrl/⌘ + bấm, Shift + bấm), phím mũi tên / PageUp / PageDown /
  *         Home / End. Lựa chọn gắn với KHOÁ dòng (không phải vị trí) nên sắp xếp/lọc lại vẫn giữ.
- * ResultTable: 11 cột như COLUMNS; mặc định gom nhóm theo trạng thái rồi số dòng; bấm tiêu đề để sắp;
+ * ResultTable: 12 cột như COLUMNS; mặc định gom nhóm theo trạng thái rồi số dòng; bấm tiêu đề để sắp;
  *         lọc theo chip trạng thái + chuỗi tìm; tô màu dòng/ô; cột 'Duyệt' sửa được.
  */
 (function (TX) {
@@ -308,9 +308,10 @@
     ["raw_strength", "Hàm lượng (file)", 120],
     ["parsed", "Sau bóc tách", 170],
     ["status", "Kết quả", 132],
+    ["matched_ingredient", "Hoạt chất (master)", 170],
+    ["matched_strength", "Hàm lượng (master)", 150],
     ["matched_code", "Mã SP", 92],
     ["matched_name", "Tên SP (master)", 170],
-    ["matched_strength", "Hàm lượng (master)", 150],
     ["warnings", "Cảnh báo", 240],
     ["review", "Duyệt", 92],
     ["final", "Kết quả cuối", 120],
@@ -434,7 +435,8 @@
     _sortKey(r, key) {
       const res = this.results[r];
       if (key === "status" || key === "final") {
-        const rank = Object.prototype.hasOwnProperty.call(S.STATUS_RANK, res.status) ? S.STATUS_RANK[res.status] : 99;
+        const vs = S.view_status(res);
+        const rank = Object.prototype.hasOwnProperty.call(S.STATUS_RANK, vs) ? S.STATUS_RANK[vs] : 99;
         return [rank, res.source_row];
       }
       if (key === "source_row") return [res.source_row, 0];
@@ -445,7 +447,7 @@
       if (this.hay[r] === null) {
         const row = this.rows[r];
         const parts = Object.keys(row).map((k) => pyStr(k, row[k]));
-        this.hay[r] = (parts.join(" ") + " " + S.vn_status(this.results[r].status) + " " +
+        this.hay[r] = (parts.join(" ") + " " + S.vn_status(S.view_status(this.results[r])) + " " +
           S.vn_final(row.final || "")).toLowerCase();
       }
       return this.hay[r];
@@ -453,7 +455,7 @@
     _rebuild() {
       const keys = [];
       for (let r = 0; r < this.results.length; r++) {
-        if (!this.allowed.has(this.results[r].status)) continue;
+        if (!this.allowed.has(S.view_status(this.results[r]))) continue;
         if (this.text && !this._hay(r).includes(this.text)) continue;
         keys.push(r);
       }
@@ -471,17 +473,17 @@
       const row = this.rows[r];
       let v = row[key];
       v = v === null || v === undefined ? "" : String(v);
-      if (key === "status") return S.vn_status(v);
+      if (key === "status") return S.vn_status(S.view_status(this.results[r]));
       if (key === "final") return S.vn_final(v);
       if (key === "review") return Object.prototype.hasOwnProperty.call(REVIEW_LABEL, v) ? REVIEW_LABEL[v] : v;
-      if (key === "warnings") return this.results[r].warnings.map(S.vn_warning).join("; ");
+      if (key === "warnings") return this.results[r].display_warnings().map(S.vn_warning).join("; ");
       return v;
     }
     _renderRow(i, rowEl, cells) {
       const r = this.vt.keyAt(i);
       const res = this.results[r];
       const row = this.rows[r];
-      const status = row.status;
+      const status = S.view_status(res);
       const info = Object.prototype.hasOwnProperty.call(S.STATUS_INFO, status) ? S.STATUS_INFO[status] : null;
       const final = row.final;
       let bg = "";
@@ -490,10 +492,10 @@
       else if (info) bg = info.row;
       rowEl.style.background = bg;
       rowEl.classList.toggle("rejected", final === "ĐÃ LOẠI");
-      const tip = [`Dòng ${res.source_row} — ${S.vn_status(res.status)}`];
-      if (res.warnings.length) {
+      const tip = [`Dòng ${res.source_row} — ${S.vn_status(S.view_status(res))}`];
+      if (res.display_warnings().length) {
         tip.push("Cảnh báo:");
-        for (const w of res.warnings) tip.push(`  • ${S.vn_warning(w)}`);
+        for (const w of res.display_warnings()) tip.push(`  • ${S.vn_warning(w)}`);
       }
       rowEl.title = tip.join("\n");
       for (let c = 0; c < KEYS.length; c++) {
@@ -507,7 +509,7 @@
           ce.style.color = info.fg;
         } else if (final === "ĐÃ LOẠI") {
           ce.style.color = "#71717a";
-        } else if (key === "warnings" && row.warnings) {
+        } else if (key === "warnings" && res.review_decision !== "ACCEPT" && (res.warnings.length || S.view_status(res) !== "MATCH")) {   // dòng Khớp sạch: chỉ có tóm tắt -> chữ thường
           ce.classList.add("warn");
         }
         if ((key === "status" || key === "final") && info) ce.classList.add("bold");

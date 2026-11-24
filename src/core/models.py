@@ -123,6 +123,11 @@ class Candidate:
     # Khớp nhưng có điểm người dùng nên kiểm tay (VD: input '600mg/15ml' vs master '600mg').
     # Không đổi trạng thái; chỉ được đẩy vào cột Cảnh báo.
     check_notes: List[str] = field(default_factory=list)
+    # Tóm tắt cho người đọc, theo THỨ TỰ ƯU TIÊN người dùng chốt (2026-11-22):
+    #   1) hoạt chất khớp tới đâu — sai hoạt chất thì hàm lượng khớp cũng vô nghĩa
+    #   2) hàm lượng (chỉ xét khi hoạt chất khớp hoặc chỉ khác dạng muối)
+    name_note: str = ""
+    amount_note: str = ""
 
 
 @dataclass
@@ -148,6 +153,42 @@ class MatchResult:
                 if c.product_code == self.chosen_code:
                     return c
         return self.candidates[0] if self.candidates else None
+
+    def match_summary(self) -> List[str]:
+        """'Hoạt chất: …' rồi 'Hàm lượng: …' của ứng viên đang xét — đứng ĐẦU cột Cảnh báo."""
+        best = self.chosen_candidate()
+        if best is not None and best.name_note:
+            out = [f"Hoạt chất: {best.name_note}"]
+            if best.amount_note:
+                out.append(f"Hàm lượng: {best.amount_note}")
+            return out
+        if self.status == ST_NO_MATCH:
+            return ["Hoạt chất: không có trong master"]
+        return []
+
+    def confirmed_note(self) -> Optional[str]:
+        """'User đã xác nhận: {mã}-{tên}' khi người dùng đã Xác nhận một sản phẩm, ngược lại None."""
+        best = self.chosen_candidate()
+        if self.review_decision == "ACCEPT" and best is not None:
+            return f"User đã xác nhận: {best.product_code}-{best.product_name}"
+        return None
+
+    def detail_warnings(self) -> List[str]:
+        """Tóm tắt ưu tiên + các cảnh báo chi tiết (luôn đầy đủ — khung chi tiết dùng)."""
+        return self.match_summary() + list(self.warnings)
+
+    def display_warnings(self) -> List[str]:
+        """Cột Cảnh báo (bảng + file Export). Đã xác nhận thì CHỈ còn dòng người dùng xác nhận."""
+        note = self.confirmed_note()
+        if note:
+            return [note]
+        if self.status == ST_MATCH:
+            # Khớp thì không cần cảnh báo (người dùng chốt 2026-11-24) — TRỪ ghi chú "CẦN KIỂM TAY"
+            # (tổng vs nồng độ, người dùng chốt 2026-11-15: khớp nhưng phải gắn cờ để kiểm tay).
+            best = self.chosen_candidate()
+            notes = set(best.check_notes) if best else set()
+            return [w for w in self.warnings if w in notes]
+        return self.detail_warnings()
 
     def final_label(self) -> str:
         """Kết quả CUỐI sau bước người dùng xác nhận.
@@ -187,7 +228,7 @@ class MatchResult:
             "matched_name": best.product_name if best else "",
             "matched_ingredient": (best.active_ingredient or "") if best else "",
             "matched_strength": (best.strength or "") if best else "",
-            "warnings": "; ".join(self.warnings),
+            "warnings": "; ".join(self.display_warnings()),
             "review": self.review_decision or "",
         }
 

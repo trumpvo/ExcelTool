@@ -238,5 +238,39 @@
     return `${stem}_${suffix}_${ts}.xlsx`;
   }
 
-  TX.exporter = { DEFAULT_COLUMNS, ExportError, export_plain, check_template, export_with_template, default_out_name, _cell_str };
+  // ---------------------------------------------------------------- xuất theo MẪU CỐ ĐỊNH
+  // Người dùng chốt 2026-11-24: mẫu web/data/export_template.xlsx, CHỈ các dòng Khớp, cột A..E:
+  //   HOẠT CHẤT | NỒNG ĐỘ HÀM LƯỢNG | STT TRONG HỒ SƠ MỜI THẦU | PRODUCT CODE | PRODUCT NAME
+  // Dòng 1 = tiêu đề (giữ nguyên), dòng 2 = dòng mẫu định dạng; dữ liệu ghi từ dòng 2,
+  // các dòng trống có sẵn của mẫu bên dưới được bỏ để file không thừa dòng kẻ khung.
+  const MATCH_TEMPLATE_COLS = 5;
+  const _clone = (o) => (o === undefined || o === null ? {} : JSON.parse(JSON.stringify(o)));
+  /** rows = [[A, B, C, D, E], ...] -> ArrayBuffer .xlsx */
+  async function export_match_template(rows, templateBuf) {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(templateBuf);
+    const ws = wb.worksheets[0];
+    if (!ws) throw new ExportError("File mẫu xuất không có sheet nào.");
+    const model = ws.getRow(2);
+    const styles = [];
+    for (let c = 1; c <= MATCH_TEMPLATE_COLS; c++) styles.push(_clone(model.getCell(c).style));
+    const height = model.height;
+    // Bỏ các dòng trống có sẵn của mẫu (chỉ có kẻ khung). ws.spliceRows KHÔNG xoá được dòng chỉ có định dạng
+    // (ExcelJS 4.4 vẫn ghi đủ 25 dòng) -> cắt mảng dòng nội bộ; test app_export_template kiểm số dòng file ra.
+    if (!Array.isArray(ws._rows)) throw new ExportError("Phiên bản ExcelJS không như mong đợi (thiếu _rows).");
+    ws._rows.length = 1;
+    rows.forEach((vals, i) => {
+      const row = ws.getRow(2 + i);
+      for (let c = 0; c < MATCH_TEMPLATE_COLS; c++) {
+        const cell = row.getCell(c + 1);
+        cell.value = _cellv(vals[c]);
+        cell.style = _clone(styles[c]);
+      }
+      if (height) row.height = height;
+    });
+    return _to_arraybuffer(await wb.xlsx.writeBuffer());
+  }
+
+  TX.exporter = { DEFAULT_COLUMNS, ExportError, export_plain, check_template, export_with_template, default_out_name, _cell_str,
+    export_match_template };
 })(globalThis.TX);

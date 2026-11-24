@@ -20,6 +20,7 @@
   ],
   "app": [
     "data/seed.js",
+    "data/export_template.js",
     "src/app/xlsx_safe.js",
     "src/app/excel_reader.js",
     "src/app/master_importer.js",

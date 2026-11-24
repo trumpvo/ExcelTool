@@ -18,7 +18,7 @@
 
   const DEFAULT_SETTINGS = {
     saveMode: "ask",                 // "ask" = hỏi nơi lưu (showSaveFilePicker) | "download" = tải về
-    lastInput: { sheet: "", columnMap: { ActiveIngredient: "", Strength: "" }, startRow: 2 },
+    lastInput: { sheet: "", columnMap: { ActiveIngredient: "", Strength: "" }, startRow: 2, sttColumn: "" },
     thMatch: 0.97,                   // Settings.threshold_match
     thReview: 0.80,                  // Settings.threshold_review
   };
@@ -27,7 +27,7 @@
   const S = {
     ready: null,                     // Promise của init()
     products: [], aliases: [], rules: null,
-    importLog: [], rejects: [], runs: [], counters: { import_id: 0, run_id: 0 }, settings: null,
+    importLog: [], rejects: [], runs: [], masterEdits: [], counters: { import_id: 0, run_id: 0 }, settings: null,
     tables: null, normStats: null, index: null, lookup: null,
     lastSourceName: null, timings: {},
   };
@@ -152,6 +152,7 @@
     S.importLog = st.get("import_log", []);
     S.rejects = st.get("import_rejects", []);
     S.runs = st.get("runs", []);
+    S.masterEdits = st.get("master_edits", []);
     S.counters = Object.assign({ import_id: 0, run_id: 0 }, st.get("counters", {}));
     S.settings = _merge_settings(DEFAULT_SETTINGS, st.get("settings", {}));
   }
@@ -236,7 +237,19 @@
     return wb;
   }
   const peek = (wb, sheet, nRows = 12, maxCols = 30) => TX.excel_reader.peek(wb, sheet, nRows, maxCols);
-  const guessColumns = (wb, sheet, headerRow = 1) => TX.excel_reader.guess_columns(wb, sheet, headerRow);
+  /** Đoán cột như excel_reader.guess_columns + cột STT (ô tiêu đề đúng là "STT", trong 5 dòng đầu). */
+  const guessColumns = (wb, sheet, headerRow = 1) => {
+    const g = Object.assign({}, TX.excel_reader.guess_columns(wb, sheet, headerRow));
+    g.STT = null;
+    try {
+      const pk = TX.excel_reader.peek(wb, sheet, Math.max(headerRow, 5), 52);
+      for (const row of pk.rows) {
+        const i = row.findIndex((v) => py.strip(String(v || "")).toLowerCase().replace(/\.$/, "") === "stt");
+        if (i >= 0) { g.STT = pk.headers[i]; break; }
+      }
+    } catch (_e) { /* không đoán được thì để người dùng chọn */ }
+    return g;
+  };
 
   // ---------------------------------------------------------------- đối chiếu
   async function runCompare(params, onProgress) {
@@ -254,8 +267,15 @@
       wb, sheet, column_map: columnMap, start_row: startRow, index: S.index,
       th_match: S.settings.thMatch, th_review: S.settings.thReview, progress: onProgress,
     });
+    // Cột STT đọc RIÊNG (không đưa vào column_map của pipeline): dòng chỉ có STT mà không có hoạt chất/hàm lượng
+    // (tiêu đề nhóm…) không được thành dòng đối chiếu.
+    const sttColumn = (params && params.sttColumn) || "";
+    if (sttColumn) {
+      const stt = new Map(TX.excel_reader.read_rows(wb, sheet, { STT: sttColumn }, startRow).map((r) => [r.SourceRow, r.STT]));
+      for (const r of out.results) r.input_stt = stt.has(r.source_row) ? stt.get(r.source_row) : null;
+    }
     const counts = TX.pipeline.counts_of(out.results);
-    const source = { name: wb.name || "", sheet, columnMap, startRow };
+    const source = { name: wb.name || "", sheet, columnMap, startRow, sttColumn };
     S.lastSourceName = wb.name || null;
     let runId = null;
     if (!out.cancelled) {
@@ -265,7 +285,7 @@
       S.runs.push({ runId, at: now_utc_iso(), source, counts, rowsTotal: out.results.length,
         masterImportId: last ? last.ImportId ?? null : null, parserVersion: TX.master_store && TX.master_store.PARSER_VERSION });
       while (S.runs.length > MAX_RUNS) S.runs.shift();
-      S.settings.lastInput = { sheet, columnMap: Object.assign({}, columnMap), startRow };
+      S.settings.lastInput = { sheet, columnMap: Object.assign({}, columnMap), startRow, sttColumn };
       await TX.store.setMany({ runs: S.runs, counters: S.counters, settings: S.settings });
     }
     return { results: out.results, cancelled: out.cancelled, counts, runId, source };
@@ -300,7 +320,9 @@
   }
   function rematch(results) {
     _need();
-    return TX.alias_store.rematch(S.index, results, S.settings.thMatch, S.settings.thReview);
+    const out = TX.alias_store.rematch(S.index, results, S.settings.thMatch, S.settings.thReview);
+    out.forEach((n, i) => { if (results[i] && results[i].input_stt !== undefined) n.input_stt = results[i].input_stt; });
+    return out;
   }
 
   // ---------------------------------------------------------------- xuất Excel
@@ -310,6 +332,35 @@
     const name = fileName || defaultOutName(S.lastSourceName);
     return _save(name, XLSX_MIME, ".xlsx", "Excel", () => TX.exporter.export_plain(results));
   }
+  /** Dòng "Khớp" như trên bảng: tool tự khớp, hoặc người dùng đã Xác nhận (style.js: view_status). */
+  const _is_khop = (r) => r.status === "MATCH"
+    || (r.review_decision === "ACCEPT" && ["REVIEW", "FOUND_NAME", "NO_MATCH"].includes(r.status));
+  /** STT "12" -> số 12 (Excel hiểu là số); giá trị khác giữ nguyên chuỗi. */
+  const _stt_value = (v) => (v !== null && v !== undefined && /^\d{1,9}$/.test(String(v)) ? Number(v) : (v ?? null));
+
+  /** Các dòng sẽ ghi vào mẫu xuất: [[Hoạt chất, Hàm lượng, STT, Mã SP, Tên SP], ...] theo thứ tự dòng input. */
+  function matchExportRows(results) {
+    return results.filter(_is_khop).slice().sort((a, b) => a.source_row - b.source_row).map((r) => {
+      const c = r.chosen_candidate();
+      const p = r.parsed;
+      return [p ? p.raw_ingredient : "", p ? p.raw_strength : "", _stt_value(r.input_stt),
+        c ? c.product_code : (r.matched_code || ""), c ? c.product_name : ""];
+    });
+  }
+  /** Xuất theo mẫu cố định (data/export_template.js), CHỈ các dòng Khớp. -> {fileName, how, rows} */
+  async function exportMatchTemplate(results, fileName) {
+    const rows = matchExportRows(results);
+    if (!rows.length) throw new Error("Chưa có dòng nào Khớp để xuất. Xác nhận các dòng Cần duyệt trước, hoặc kiểm tra lại file input.");
+    const t = globalThis.TX_EXPORT_TEMPLATE;
+    if (!t || !t.b64) throw new Error("Thiếu file mẫu xuất trong bản dựng (data/export_template.js).");
+    const bin = typeof atob === "function" ? atob(t.b64) : Buffer.from(t.b64, "base64").toString("binary");
+    const tpl = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) tpl[i] = bin.charCodeAt(i);
+    const name = fileName || defaultOutName(S.lastSourceName);
+    const out = await _save(name, XLSX_MIME, ".xlsx", "Excel", () => TX.exporter.export_match_template(rows, tpl.buffer));
+    return Object.assign({ rows: rows.length }, out);
+  }
+
   async function exportWithTemplate(results, templateFile, fileName) {
     const tpl = await _buffer_of(templateFile);
     const name = fileName || defaultOutName(S.lastSourceName);
@@ -383,6 +434,42 @@
 
   function lastImportRejects() { return clone(S.rejects); }
 
+  /** Sửa tay master trên tab Master data (người dùng chốt 2026-11-24).
+   *  changes = [{ProductCode, ProductName?, ActiveIngredient?, Strength?}] — chỉ 3 trường này sửa được.
+   *  Làm sạch khoảng trắng như khi nạp file (master_importer.clean); ProductName bắt buộc (MASTER_REQUIRED).
+   *  Sau đó chuẩn hoá lại master (bóc tách lại) + dựng lại index; lỗi thì trả master về như cũ.
+   *  -> { updated, edits:[{ProductCode, field, before, after}], normalize } */
+  const EDITABLE_FIELDS = ["ProductName", "ActiveIngredient", "Strength"];
+  async function updateProducts(changes) {
+    await init();
+    const byCode = new Map(S.products.map((p, i) => [p.ProductCode, i]));
+    const next = S.products.slice();
+    const edits = [];
+    for (const ch of changes || []) {
+      const i = byCode.get(ch && ch.ProductCode);
+      if (i === undefined) throw new Error(`Không có sản phẩm mã ${ch && ch.ProductCode} trong master.`);
+      const p = Object.assign({}, next[i]);
+      for (const f of EDITABLE_FIELDS) {
+        if (!Object.prototype.hasOwnProperty.call(ch, f)) continue;
+        const v = TX.master_importer.clean(ch[f]);
+        if (f === "ProductName" && !v) throw new Error(`Mã ${p.ProductCode}: Tên Sản Phẩm không được để trống.`);
+        if ((p[f] ?? null) !== v) { edits.push({ ProductCode: p.ProductCode, field: f, before: p[f] ?? null, after: v }); p[f] = v; }
+      }
+      next[i] = p;
+    }
+    if (!edits.length) return { updated: 0, edits: [], normalize: S.normStats || null };
+    const prevProducts = S.products, prevTables = S.tables;
+    S.products = next;
+    let normalize;
+    try { normalize = _renormalize(); }
+    catch (e) { S.products = prevProducts; S.tables = prevTables; _renormalize(); throw e; }
+    const at = now_utc_iso();
+    for (const e of edits) S.masterEdits.push(Object.assign({ at }, e));
+    while (S.masterEdits.length > 1000) S.masterEdits.shift();
+    await TX.store.setMany({ products: S.products, master_edits: S.masterEdits });
+    return { updated: new Set(edits.map((e) => e.ProductCode)).size, edits, normalize };
+  }
+
   // tab_master.py: refresh
   function masterHealth() {
     if (!S.tables) return { OK: 0, NEEDS_REVIEW: 0, NO_DATA: 0, special: 0 };
@@ -451,6 +538,7 @@
       data: {
         products: S.products, import_log: S.importLog, import_rejects: S.rejects, aliases: S.aliases,
         special_rules: S.rules, settings: S.settings, runs: S.runs, counters: S.counters,
+        master_edits: S.masterEdits,
       },
     };
   }
@@ -481,11 +569,13 @@
     S.importLog = clone(d.import_log || []);
     S.rejects = clone(d.import_rejects || []);
     S.runs = clone(d.runs || []).slice(-MAX_RUNS);
+    S.masterEdits = clone(d.master_edits || []);
     S.counters = Object.assign({ import_id: 0, run_id: 0 }, clone(d.counters || {}));
     S.settings = _merge_settings(DEFAULT_SETTINGS, d.settings || {});
     await TX.store.setMany({
       products: S.products, aliases: S.aliases, special_rules: S.rules, import_log: S.importLog,
       import_rejects: S.rejects, runs: S.runs, counters: S.counters, settings: S.settings,
+      master_edits: S.masterEdits,
     });
     return { productCount: S.products.length, health: masterHealth() };
   }
@@ -510,8 +600,8 @@
     init, info,
     openWorkbook, peek, guessColumns,
     runCompare, decide, aliasPairsOf, approveAliases, rematch,
-    defaultOutName, exportPlain, exportWithTemplate,
-    openMasterWorkbook, masterDefaults, importMaster, masterHealth, searchMaster, lastImportRejects,
+    defaultOutName, exportPlain, exportWithTemplate, exportMatchTemplate, matchExportRows,
+    openMasterWorkbook, masterDefaults, importMaster, masterHealth, searchMaster, lastImportRejects, updateProducts,
     getSettings, saveSettings, getSpecialRules, setSpecialRules,
     exportBackup, importBackup, resetToSeed, runHistory,
     // cho test / chẩn đoán

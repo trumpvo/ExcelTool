@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from PySide6.QtCore import QModelIndex, Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QBrush, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSizePolicy,
@@ -24,7 +24,7 @@ from src.core.exporter import ExportError, default_out_name, export_plain, \
     export_with_template
 from src.core.models import MatchResult, ST_FOUND, ST_MATCH, ST_NO_MATCH, ST_REVIEW
 from src.core.settings import Settings
-from src.ui.style import STATUS_INFO, STATUS_ORDER, chip_qss, vn_status, vn_warning
+from src.ui.style import STATUS_INFO, STATUS_ORDER, chip_qss, view_status, vn_status, vn_warning
 from src.ui.table_model import (
     COL, COLUMNS, REVIEW_CHOICES, REVIEW_COL, REVIEW_LABEL, STATUS_COL,
     ResultFilterProxy, ResultTableModel,
@@ -510,7 +510,8 @@ class CompareTab(QWidget):
     def _refresh_chips(self) -> None:
         counts = {s: 0 for s in STATUS_ORDER}
         for r in self.model.results():
-            counts[r.status] = counts.get(r.status, 0) + 1
+            vs = view_status(r)
+            counts[vs] = counts.get(vs, 0) + 1
         for st, c in self.chips.items():
             i = STATUS_INFO[st]
             c.setText(f"{i['icon']} {i['label']}  {counts.get(st, 0)}")
@@ -564,7 +565,7 @@ class CompareTab(QWidget):
             self._sync_buttons()
             return
 
-        info = STATUS_INFO.get(res.status, {})
+        info = STATUS_INFO.get(view_status(res), {})
         esc = html.escape
         p = res.parsed
         rows = [("Hoạt chất (file)", p.raw_ingredient if p else ""),
@@ -572,13 +573,16 @@ class CompareTab(QWidget):
                 ("Sau bóc tách", self.model._rows[row].get("parsed", ""))]
         trs = "".join(f"<tr><td style='color:#6b7280;padding-right:10px' valign='top'>{esc(k)}</td>"
                       f"<td>{esc(v or '—')}</td></tr>" for k, v in rows)
-        warns = "".join(f"<li>{esc(vn_warning(w))}</li>" for w in res.warnings) or "<li style='color:#6b7280'>không có</li>"
+        # khung chi tiết: dòng "User đã xác nhận" (nếu có) rồi vẫn giữ đủ tóm tắt + cảnh báo để tham khảo
+        note = res.confirmed_note()
+        warns = "".join(f"<li>{esc(vn_warning(w))}</li>"
+                        for w in ([note] if note else []) + res.detail_warnings()) or "<li style='color:#6b7280'>không có</li>"
         decided = self.model._rows[row].get("final", "")
         meta = f"tier {p.tier if p else '—'} · điểm {res.score:.2f} · quyết bởi {res.decided_by or '—'}"
         self.info.setHtml(
             f"<p><b>Dòng {res.source_row}</b> &nbsp; "
             f"<span style='background-color:{info.get('cell', '#eee')};color:{info.get('fg', '#000')}'>"
-            f"&nbsp;{esc(vn_status(res.status))}&nbsp;</span>"
+            f"&nbsp;{esc(vn_status(view_status(res)))}&nbsp;</span>"
             f"{'&nbsp; → <b>' + esc(decided) + '</b>' if res.review_decision else ''}</p>"
             f"<table>{trs}</table>"
             f"<p style='margin-bottom:2px'><b>Cảnh báo</b></p><ul style='margin-top:0'>{warns}</ul>"
@@ -597,6 +601,11 @@ class CompareTab(QWidget):
                                    c.strength or "", note)):
                 it = QTableWidgetItem(v)
                 it.setToolTip("\n".join(c.reasons) if c.reasons else v)
+                if res.review_decision == "ACCEPT" and c.product_code == res.chosen_code:
+                    # sản phẩm người dùng ĐÃ xác nhận: tô xanh như "Khớp"
+                    it.setBackground(QBrush(QColor(STATUS_INFO[ST_MATCH]["cell"])))
+                    it.setForeground(QBrush(QColor(STATUS_INFO[ST_MATCH]["fg"])))
+                    f = it.font(); f.setBold(True); it.setFont(f)
                 self.cands.setItem(i, j, it)
             if pick is not None and c.product_code == pick.product_code:
                 sel = i
@@ -614,6 +623,9 @@ class CompareTab(QWidget):
         res = self.model.result_at(row) if row is not None else None
         can = res is not None and res.status in DECIDABLE and bool(res.candidates)
         self.btn_ok.setEnabled(can and self._selected_code() is not None)
+        # đang chọn đúng sản phẩm đã xác nhận -> ẩn nút; chọn ứng viên khác -> hiện để đổi sản phẩm
+        self.btn_ok.setVisible(not (res is not None and res.review_decision == "ACCEPT"
+                                    and self._selected_code() == res.chosen_code))
         self.btn_no.setEnabled(can)
         self.btn_later.setEnabled(can)
         self.btn_clear.setEnabled(can and bool(res.review_decision))
@@ -626,21 +638,29 @@ class CompareTab(QWidget):
         code = self._selected_code() if decision == "ACCEPT" else None
         if decision == "ACCEPT" and not code:
             return
-        prow = self.table.selectionModel().currentIndex().row()
+        # Tìm dòng chờ kế tiếp TRƯỚC khi quyết: dòng vừa duyệt đổi nhóm (Xác nhận -> Khớp) nên bảng
+        # sắp/lọc lại và vị trí các dòng dịch đi.
+        nxt = self._next_pending_source(self.table.selectionModel().currentIndex().row())
         self.model.decide(row, decision, code)
-        self._advance(prow)
+        self._advance_to(nxt)
 
-    def _advance(self, from_prow: int) -> None:
-        """Sau khi quyết: nhảy tới dòng KẾ TIẾP còn chờ quyết (theo thứ tự đang hiển thị)."""
-        n = self.proxy.rowCount()
-        for r in range(from_prow + 1, n):
+    def _next_pending_source(self, from_prow: int) -> Optional[int]:
+        """Dòng (trong model gốc) KẾ TIẾP còn chờ quyết, theo thứ tự đang hiển thị."""
+        for r in range(from_prow + 1, self.proxy.rowCount()):
             src = self.proxy.mapToSource(self.proxy.index(r, 0)).row()
             res = self.model.result_at(src)
             if res and res.status in DECIDABLE and not res.review_decision:
-                self.table.selectRow(r)
-                self.table.scrollTo(self.proxy.index(r, 0))
+                return src
+        return None
+
+    def _advance_to(self, src: Optional[int]) -> None:
+        """Sau khi quyết: chọn lại dòng chờ đã nhớ ở vị trí mới. Không còn thì giữ dòng hiện tại."""
+        if src is not None:
+            p = self.proxy.mapFromSource(self.model.index(src, 0))
+            if p.isValid():
+                self.table.selectRow(p.row())
+                self.table.scrollTo(p)
                 return
-        # không còn dòng chờ phía dưới: giữ nguyên dòng, làm mới khung chi tiết
         self._show_detail(self._current_source_row())
 
     # ===========================================================

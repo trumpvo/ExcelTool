@@ -88,7 +88,10 @@ test("runCompare + export: khớp pipeline/exporter Python", async (t) => {
 
   await TX.app.init({ storage: "memory" });
   const wb = await TX.app.openWorkbook(Buffer.from(inBuf), "dau_vao.xlsx");
-  assert.deepEqual(TX.app.guessColumns(wb, "Phạm vi"), { ActiveIngredient: "B", Strength: "C", ProductName: null, ProductCode: null });
+  // 4 khoá đầu = guess_columns của Python; STT là phần thêm của bản web (cột STT cho file xuất theo mẫu)
+  const { STT, ...g } = TX.app.guessColumns(wb, "Phạm vi");
+  assert.deepEqual(g, { ActiveIngredient: "B", Strength: "C", ProductName: null, ProductCode: null });
+  assert.strictEqual(STT, "A");
   const phases = [];
   const run = await TX.app.runCompare({ wb, sheet: "Phạm vi", columnMap: { ActiveIngredient: "B", Strength: "C" }, startRow: 2 },
     (p, d, n) => { phases.push([p, d, n]); });

@@ -171,6 +171,9 @@ table.cands td {
 }
 table.cands tr:hover td { background: #f6f8fb; }
 table.cands tr.sel td { background: var(--hl); color: var(--hl-text); }
+/* sản phẩm người dùng đã xác nhận — màu "Khớp" (style.py ST_MATCH), giữ cả khi đang được chọn */
+table.cands tr.chosen td { background: #c9eed6; color: #14532d; font-weight: 600; }
+table.cands tr.chosen.sel td { background: #a7dcb8; }
 .acts { flex: none; gap: 6px; }
 
 .bottom { flex: none; }
@@ -211,6 +214,9 @@ table.cands tr.sel td { background: var(--hl); color: var(--hl-text); }
 .vt-empty { position: absolute; top: 50%; left: 0; right: 0; text-align: center; color: #9ca3af; pointer-events: none; }
 
 /* ---------- tab Master ---------- */
+.tab-master .vt-cell.edited { background: #fff3c4 !important; font-weight: 600; }
+.edit-bar { background: #fff8e1; border: 1px solid #f3d27a; border-radius: 6px; padding: 6px 10px; }
+.edit-msg { color: #7a4b00; }
 .tab-master .card { flex: none; }
 .tab-master .title, .tab-master > .muted { flex: none; }
 .log { flex: none; max-height: 110px; overflow: auto; margin: 0; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 11px; white-space: pre-wrap; }
@@ -229,9 +235,12 @@ table.cands tr.sel td { background: var(--hl); color: var(--hl-text); }
 .card-body { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 .radio { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .ok-msg { min-height: 16px; color: var(--ok); }
-.rules-card { flex: 1; display: flex; flex-direction: column; }
-.rules-card .card-body { flex: 1; }
-textarea.rules { flex: 1; min-height: 280px; resize: vertical; white-space: pre; font-size: 12px; line-height: 1.4; }
+.settings-single { max-width: 1100px; }
+.rules-text { margin: 0; line-height: 1.5; }
+.rules-list { margin: 0; padding-left: 20px; line-height: 1.6; }
+.settings-card .subtitle { font-weight: 600; margin-top: 6px; }
+.rules-table td { white-space: normal; }
+.settings-card .hist-wrap { max-height: 320px; }
 table.kv { border-collapse: collapse; }
 .info-kv td { padding: 3px 0; vertical-align: top; white-space: pre-wrap; }
 .hist-wrap { max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }

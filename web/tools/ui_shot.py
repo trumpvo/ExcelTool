@@ -2,7 +2,7 @@
 """Chụp ảnh giao diện bản HTML bằng QtWebEngine (Chromium) không cần cửa sổ — để kiểm tra bố cục.
 
     .venv/bin/python web/tools/ui_shot.py [--dist] [--mock] [--input FILE --sheet S --ai D --st F --start 6]
-                                          [--master FILE] [--template FILE] [--size 1366x650] [--out DIR]
+                                          [--master FILE] [--size 1366x650] [--out DIR]
 
 - Mặc định nạp web/index.html (bản dev, build bằng `node web/build.mjs --dev`); --dist nạp web/dist/ToolExcel.html.
 - --mock: chèn web/tests/ui/mock_app.js (TX.app giả) — dùng khi web/src/app/app.js chưa có.
@@ -25,6 +25,106 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1]
 ROOT = WEB.parent
+
+
+def check_decide_flow(js, shot=lambda _n: None) -> list:
+    """Lọc 'Tìm thấy tên', xác nhận dòng đầu, kiểm: thành Khớp, rời danh sách lọc, chip đổi số,
+    nhảy tới đúng dòng chờ kế tiếp; bỏ quyết định thì về nhóm cũ. Trả danh sách lỗi (rỗng = qua)."""
+    import re
+    fails = []
+    num = lambda t: int(re.findall(r"\d+", t)[-1])
+    js("TX.ui.debug.setAllowed(['REVIEW']); return true;")
+    keys = js("return TX.ui.debug.viewKeys();")
+    pend = js("return TX.ui.debug.viewKeys().filter(k => !TX.ui.debug.table.results[k].review_decision);")
+    if len(pend) < 2:
+        return ["cần ít nhất 2 dòng 'Tìm thấy tên' chưa quyết để kiểm"]
+    first, second = pend[0], pend[1]
+    chips0 = js("return TX.ui.debug.chipTexts();")
+    js(f"TX.ui.debug.selectKey({first}); return true;")
+    js("TX.ui.debug.decide('ACCEPT'); return true;")
+    chips1 = js("return TX.ui.debug.chipTexts();")
+    st = js("return TX.ui.debug.state();")
+    shown = js(f"return TX.ui.debug.displayStatus({first});")
+    if "Khớp" not in shown or "Không" in shown:
+        fails.append(f"cột Kết quả sau xác nhận = {shown!r}, cần 'Khớp'")
+    if first in js("return TX.ui.debug.viewKeys();"):
+        fails.append("dòng đã xác nhận vẫn còn trong danh sách 'Tìm thấy tên'")
+    if num(chips1["REVIEW"]) != num(chips0["REVIEW"]) - 1 or num(chips1["MATCH"]) != num(chips0["MATCH"]) + 1:
+        fails.append(f"chip không đổi đúng: {chips0['REVIEW']}->{chips1['REVIEW']}, {chips0['MATCH']}->{chips1['MATCH']}")
+    if st["current"] != second:
+        fails.append(f"không nhảy tới dòng chờ kế tiếp (cần {second}, đang {st['current']})")
+    # bấm lại dòng đã xác nhận: Cảnh báo = 'User đã xác nhận: mã-tên', ứng viên đã chọn tô xanh, ẩn nút Xác nhận
+    js("TX.ui.debug.setAllowed(['MATCH','REVIEW','NO_MATCH','ERROR']); return true;")
+    js(f"TX.ui.debug.selectKey({first}); return true;")
+    res = js(f"const r = TX.ui.debug.table.results[{first}]; const c = r.chosen_candidate();"
+             "return {code: r.chosen_code, pc: c.product_code, pn: c.product_name, final: r.to_row().final};")
+    warn = js(f"return TX.ui.debug.cellText({first}, 'warnings');")
+    if warn != f"User đã xác nhận: {res['pc']}-{res['pn']}":
+        fails.append(f"Cảnh báo = {warn!r}")
+    if res["final"] != "ĐÃ XÁC NHẬN":
+        fails.append(f"Kết quả cuối = {res['final']!r}")
+    ci = js("return TX.ui.debug.chosenCandIdx();")
+    if ci is None or ci < 0:
+        fails.append("ứng viên đã xác nhận không được tô xanh")
+    if not js("return TX.ui.debug.okHidden();"):
+        fails.append("nút Xác nhận vẫn hiện khi đang chọn sản phẩm đã xác nhận")
+    shot("05b_confirmed_row")
+    if js("return TX.ui.debug.candCount();") > 1:
+        other = 1 if ci == 0 else 0
+        js(f"TX.ui.debug.selectCand({other}); return true;")
+        if js("return TX.ui.debug.okHidden();"):
+            fails.append("chọn ứng viên khác nhưng nút Xác nhận không hiện")
+        js(f"TX.ui.debug.selectCand({ci}); return true;")
+    # bỏ quyết định: hiện tất cả, chọn lại dòng đó, bỏ -> về 'Tìm thấy tên'
+    js("TX.ui.debug.setAllowed(['MATCH','REVIEW','NO_MATCH','ERROR']); return true;")
+    js(f"TX.ui.debug.selectKey({first}); TX.ui.debug.decide(null); return true;")
+    back = js(f"return TX.ui.debug.displayStatus({first});")
+    chips2 = js("return TX.ui.debug.chipTexts();")
+    if "Cần duyệt" not in back:
+        fails.append(f"bỏ quyết định nhưng cột Kết quả = {back!r}")
+    if chips2 != chips0:
+        fails.append(f"bỏ quyết định nhưng chip chưa về như cũ: {chips2}")
+    return fails
+
+
+def check_master_edit(js, shot=lambda _n: None) -> list:
+    """Tab Master: tiêu đề tiếng Việt; chỉ 3 cột sửa được; sửa -> hiện Update; Huỷ không đổi gì;
+    Update -> bóc tách lại (cột Sau bóc tách đổi) và đối chiếu dùng dữ liệu mới."""
+    fails = []
+    hd = js("return TX.ui.debug.headers();")
+    if hd[:4] != ["Mã Sản Phẩm", "Tên Sản Phẩm", "Tên Hoạt Chất", "Nồng độ - Hàm lượng"]:
+        fails.append(f"tiêu đề cột: {hd[:4]}")
+    opens = js("return [0,1,2,3,4,5].map(c => TX.ui.debug.editorOpenAt(0, c));")
+    if opens != [False, True, True, True, False, False]:
+        fails.append(f"cột mở ô sửa khi bấm đúp: {opens} (chỉ được cột 2-4)")
+    js("TX.ui.debug.setSearch('Atorvastatin', ''); return true;")      # sản phẩm 1 hoạt chất
+    k = js("for (let i = 0; ; i++) { const r = TX.ui.debug.rowAt(i); if (!r) return -1;"
+           " if (r.Parsed && !r.Parsed.includes('+') && !r.IsSpecial) return i; }")
+    if k is None or k < 0:
+        return fails + ["không tìm được sản phẩm 1 hoạt chất để thử sửa"]
+    r0 = js(f"return TX.ui.debug.rowAt({k});")
+    # Huỷ: không đổi gì
+    js(f"TX.ui.debug.editCell({k}, 3, '999mg'); return true;")
+    if not js("return TX.ui.debug.editBarShown();"):
+        fails.append("sửa ô nhưng không hiện nút Update")
+    shot("13b_master_editing")
+    js("document.querySelector('.edit-bar button:not(.primary)').click(); return true;")
+    if js("return TX.ui.debug.editBarShown();") or js(f"return TX.ui.debug.rowAt({k}).Strength;") != r0["Strength"]:
+        fails.append("Huỷ không bỏ được chỗ sửa")
+    # Update: sửa hàm lượng -> bóc tách lại -> đối chiếu ra đúng sản phẩm này
+    js(f"TX.ui.debug.editCell({k}, 3, '  777mg ');  return true;")
+    js("await TX.ui.debug.update(); return true;", 60)
+    r1 = js(f"return TX.app.searchMaster('', '', 100000).find(r => r.ProductCode === {r0['ProductCode']!r});")
+    if not r1 or r1["Strength"] != "777mg" or "777mg" not in (r1["Parsed"] or ""):
+        fails.append(f"sau Update: {r1 and (r1['Strength'], r1['Parsed'])}")
+    m = js(f"const r = TX.matcher.match_row(TX.parser.parse_row(0, 1, {r0['ActiveIngredient']!r}, '777mg'),"
+           " TX.app._state.index, 0.97, 0.8); return [r.status, r.matched_code];")
+    if m != ["MATCH", r0["ProductCode"]]:
+        fails.append(f"đối chiếu sau Update chưa dùng dữ liệu mới: {m}")
+    shot("13c_master_updated")
+    if js("return TX.ui.debug.editBarShown();"):
+        fails.append("Update xong vẫn còn thanh Update")
+    return fails
 
 
 def _prep_qt_env(scratch: Path) -> None:
@@ -57,7 +157,6 @@ def main() -> int:
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--master")
     ap.add_argument("--master-sheet", default="")
-    ap.add_argument("--template")
     ap.add_argument("--synthetic", type=int, default=1000, help="số dòng cho phép thử hiệu năng (0 = bỏ)")
     ap.add_argument("--size", default="1366x650")
     ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "toolexcel_ui"))
@@ -212,16 +311,20 @@ def main() -> int:
                    "const s = document.querySelector('.vt-editor'); return !!s;")
                 shot("06_review_editor")
                 js("const s = document.querySelector('.vt-editor'); if (s) { s.value = 'DEFER'; s.dispatchEvent(new Event('change')); } return true;")
-            # alias
-            fidx = js("return TX.ui.debug.state().viewStatuses.findIndex(x => x === 'FOUND_NAME');")
-            if fidx is not None and fidx >= 0:
-                js(f"TX.ui.debug.select({fidx}); TX.ui.debug.approveAlias(); return true;")
-                wait(200)
-                shot("07_alias_dialog")
-                js("const m = document.querySelector('.modal-back'); if (m) { const b = [...m.querySelectorAll('button')]; b[b.length-1].click(); } return true;")
-                wait(600)
-                js("const m = document.querySelector('.modal-back'); if (m) { const b = [...m.querySelectorAll('button')]; b[b.length-1].click(); } return true;")
-                print("sau alias:", js("return TX.ui.debug.state().summary;"))
+            # Xác nhận trong nhóm 'Tìm thấy tên' -> dòng thành Khớp, rời nhóm, chip đổi số, nhảy đúng dòng kế
+            fails = check_decide_flow(js, shot)
+            if fails:
+                for f in fails:
+                    print("  ✗", f)
+                ok = False
+            else:
+                print("kịch bản xác nhận -> Khớp: ✓")
+            # nút "Duyệt cùng tên" và "Export theo template" đã bỏ khỏi giao diện (2026-11-24)
+            btns = js("return [...document.querySelectorAll('.tab-compare .row.bottom button')].map(b => b.textContent.trim());")
+            print("nút cuối tab Đối chiếu:", btns)
+            if any("Duyệt cùng tên" in b or "template" in b for b in btns) or not any("Export Excel" in b for b in btns):
+                ok = False
+                print("  ✗ hàng nút cuối tab Đối chiếu không đúng (chỉ còn Export Excel)")
             # lọc chip + tìm
             js("document.querySelector('.chip').click(); const f = document.querySelector('.find'); f.value = 'a'; f.dispatchEvent(new Event('input')); return true;")
             shot("08_filter")
@@ -230,20 +333,17 @@ def main() -> int:
             res = js("TX.ui.debug.exportPlain(); await __until(() => document.querySelector('.modal-back')); "
                      "const t = document.querySelector('.modal').textContent; document.querySelector('.modal button').click(); return t;", 60)
             print("export:", res.replace("\n", " "), "| file:", js("return await __lastXlsx();"))
-            if a.template:
-                if a.template == "synth":
-                    tn = "template.xlsx"
-                    tpl_js = ("(() => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet("
-                              "[['Dòng', 'Hoạt chất (file)', 'Kết quả', 'ProductCode', 'Kết quả cuối'], ['', '', '', '', '']]), 'Mau');"
-                              " return XLSX.write(wb, {type: 'array', bookType: 'xlsx'}); })()")
-                else:
-                    tn = Path(a.template).name
-                    tpl_js = f"__ab({json.dumps(b64(a.template))})"
-                res = js(f"TX.ui.debug.setTemplate({json.dumps(tn)}, {tpl_js});"
-                         "TX.ui.debug.exportTemplate(); await __until(() => document.querySelector('.modal-back'));"
-                         "__click('.modal button', 'Xuất'); await __until(() => document.querySelector('.modal-title') && /Đã xuất|Không xuất|Lỗi/.test(document.querySelector('.modal-title').textContent), 60000);"
-                         "const t = document.querySelector('.modal').textContent; __click('.modal button'); return t;", 90)
-                print("export template:", res.replace("\n", " "), "| file:", js("return await __lastXlsx();"))
+            # file xuất = mẫu cố định: tiêu đề của mẫu, CHỈ các dòng Khớp (người dùng chốt 2026-11-24)
+            fx = js("return await __lastXlsx();")
+            n_khop = js("return TX.app.matchExportRows(TX.ui.debug.table.results).length;")
+            hdr = [str(h).split(" (")[0].strip() for h in fx["header"]]
+            if hdr[:5] != ["HOẠT CHẤT", "NỒNG ĐỘ HÀM LƯỢNG", "STT TRONG HỒ SƠ MỜI THẦU", "PRODUCT CODE", "PRODUCT NAME"] \
+                    or fx["nrows"] != 1 + n_khop:
+                ok = False
+                print(f"  ✗ file xuất không đúng mẫu: {fx['header']} · {fx['nrows']} dòng (cần 1 + {n_khop} dòng Khớp)")
+            else:
+                print(f"export theo mẫu: ✓ ({n_khop} dòng Khớp)")
+            # Export theo template: bỏ khỏi giao diện (2026-11-24) — sẽ làm lại theo template + cấu hình người dùng cung cấp
 
         if a.synthetic:
             n = a.synthetic
@@ -295,24 +395,27 @@ def main() -> int:
         js("TX.ui.debug.setSearch('amox', '500'); return true;")
         print("tìm master:", js("return TX.ui.debug.masterState().count;"))
         shot("13_master_search")
+        fails_m = check_master_edit(js, shot)
+        if fails_m:
+            ok = False
+            for f in fails_m:
+                print("  ✗", f)
+        else:
+            print("sửa master trên bảng: ✓")
 
         # ---------------- cấu hình ----------------
         js("TX.ui.debug.tab('settings'); return true;")
         shot("14_settings")
-        # áp dụng lại quy tắc đặc thù (không đổi nội dung) -> chuẩn hoá lại master
-        print("quy tắc:", js("const s = TX.ui.debug.settings; s._applyRules(); await __until(() => document.querySelector('.modal-back'));"
-                             "__click('.modal button', 'Có'); await __until(() => document.querySelector('.toast') || document.querySelector('.modal-error'), 60000);"
-                             "return (document.querySelector('.toast') || document.querySelector('.modal')).textContent;", 90))
-        # sao lưu -> khôi phục từ chính file đó
-        print("sao lưu:", js("const n0 = __blobs.length; TX.ui.debug.settings._backup(); await __until(() => __blobs.length > n0);"
-                             "window.__bk = __blobs[__blobs.length - 1]; const t = await __bk.text(); return t.length + ' ký tự';", 60))
-        print("khôi phục:", js("const f = new File([__bk], 'saoluu.json'); TX.ui.debug.settings._restore(f);"
-                               "await __until(() => document.querySelector('.modal-back .modal-btn')); __click('.modal button', 'Khôi phục');"
-                               "await __until(() => document.querySelector('.modal-title') && /Đã khôi phục|thất bại/.test(document.querySelector('.modal-title').textContent), 60000);"
-                               "const t = document.querySelector('.modal').textContent; __click('.modal button'); return t;", 90))
-        print("master gốc:", js("TX.ui.debug.settings._reset(); await __until(() => document.querySelector('.modal-back .modal-btn'));"
-                                "__click('.modal button', 'Khôi phục'); await __until(() => [...document.querySelectorAll('.toast')].some(t => /master gốc/.test(t.textContent)) || document.querySelector('.modal-error'), 60000);"
-                                "return TX.app.info().productCount + ' sản phẩm';", 90))
+        st_cfg = js("const r = document.getElementById('pane-settings');"
+                    "return {titles: [...r.querySelectorAll('.settings-card > .title')].map(x => x.textContent),"
+                    " inputs: r.querySelectorAll('textarea, input, select, button').length,"
+                    " special: r.querySelectorAll('.rules-table')[0] ? r.querySelectorAll('.rules-table')[0].querySelectorAll('tbody tr').length : 0,"
+                    " hist: r.querySelectorAll('.hist-table:not(.rules-table) tbody tr').length};")
+        print("cấu hình:", st_cfg)
+        if st_cfg["titles"] != ["Các lần chạy gần đây", "Quy tắc đặc thù"] or st_cfg["inputs"] or not st_cfg["special"] or not st_cfg["hist"]:
+            ok = False
+            print("  ✗ tab Cấu hình không đúng thiết kế (2 mục, chỉ đọc, có bảng lịch sử + danh sách sản phẩm đặc thù)")
+        # các nút sao lưu/khôi phục/sửa quy tắc đã bỏ khỏi giao diện (2026-11-24) — TX.app vẫn có, test ở web/tests/app_store.test.cjs
         shot("15_settings_after")
     except Exception as e:  # noqa: BLE001
         ok = False

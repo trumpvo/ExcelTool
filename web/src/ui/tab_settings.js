@@ -1,24 +1,34 @@
-/* Tab Cấu hình — thay src/ui/tab_settings.py. Bản web KHÔNG còn AI; thay bằng:
- * cách lưu file xuất, sao lưu & khôi phục dữ liệu, khôi phục master gốc, xem/nạp special_rules.json,
- * phiên bản & nơi lưu dữ liệu, lịch sử chạy gần đây.
+/* Tab Cấu hình — chỉ để XEM (người dùng chốt 2026-11-24):
+ *   1) Các lần chạy gần đây
+ *   2) Quy tắc đặc thù: tóm tắt bằng văn bản, chỉ đọc (không hiện/sửa special_rules.json)
+ * Các mục khác (cách lưu file, sao lưu/khôi phục, master gốc, phiên bản…) không hiện trên giao diện.
+ * TX.app vẫn giữ các hàm đó.
  */
 (function (TX) {
   "use strict";
   const UI = TX.ui;
   const D = UI.dom;
-  const { el, button } = D;
-
-  const STORAGE_VN = {
-    indexeddb: "IndexedDB của trình duyệt (lưu bền trên máy này, theo từng trình duyệt)",
-    localstorage: "localStorage của trình duyệt (dung lượng hạn chế — nên sao lưu định kỳ)",
-    memory: "CHỈ TRONG BỘ NHỚ — đóng trang là mất thay đổi. Hãy sao lưu trước khi đóng.",
-  };
+  const { el } = D;
 
   function card(title, hint) {
     const body = el("div", { class: "card-body" });
     const c = el("div", { class: "card settings-card" }, el("div", { class: "title", text: title }),
       hint ? el("div", { class: "muted small", text: hint }) : null, body);
     return { card: c, body };
+  }
+
+  function table(headers, rows, cls) {
+    const t = el("table", { class: "hist-table" + (cls ? " " + cls : "") });
+    t.appendChild(el("thead", null, el("tr", null, ...headers.map((x) => el("th", { text: x })))));
+    const b = el("tbody");
+    for (const r of rows) {
+      b.appendChild(el("tr", null, ...r.map((x) => {
+        const s = x === undefined || x === null ? "" : String(x);
+        return el("td", { text: s, title: s });
+      })));
+    }
+    t.appendChild(b);
+    return el("div", { class: "hist-wrap" }, t);
   }
 
   class SettingsTab {
@@ -30,219 +40,83 @@
     _build() {
       const r = this.root;
       r.classList.add("tab-settings");
-      const cols = el("div", { class: "settings-cols" });
-      const left = el("div", { class: "settings-col" });
-      const right = el("div", { class: "settings-col" });
-      cols.append(left, right);
-      r.appendChild(cols);
+      const col = el("div", { class: "settings-col settings-single" });
+      r.appendChild(col);
 
-      // --- xuất báo cáo -------------------------------------------------
-      const ex = card("Xuất báo cáo", "Cách lưu file Excel kết quả khi bấm Export.");
-      const canAsk = typeof window.showSaveFilePicker === "function";
-      this.rbAsk = el("input", { type: "radio", name: "saveMode", value: "ask" });
-      this.rbDl = el("input", { type: "radio", name: "saveMode", value: "download" });
-      if (!canAsk) this.rbAsk.disabled = true;
-      for (const rb of [this.rbAsk, this.rbDl]) rb.addEventListener("change", () => this._saveMode());
-      ex.body.append(
-        el("label", { class: "radio" }, this.rbAsk, " Hỏi nơi lưu mỗi lần (chọn thư mục và tên file)"),
-        el("label", { class: "radio" }, this.rbDl, " Tải thẳng về thư mục Tải xuống của trình duyệt"));
-      if (!canAsk) {
-        ex.body.appendChild(el("div", { class: "muted small",
-          text: "Trình duyệt này không hỗ trợ hộp chọn nơi lưu — file luôn được tải về." }));
-      }
-      this.lbMsg = el("div", { class: "muted small ok-msg" });
-      ex.body.appendChild(this.lbMsg);
-      left.appendChild(ex.card);
+      const h = card("Các lần chạy gần đây", "10 lần đối chiếu gần nhất trên máy này, mới nhất ở trên.");
+      this.histBox = h.body;
+      col.appendChild(h.card);
 
-      // --- sao lưu --------------------------------------------------------
-      const bk = card("Sao lưu & khôi phục dữ liệu",
-        "Một file JSON chứa toàn bộ: master, các cặp tên đã duyệt (alias), quy tắc đặc thù, cấu hình và lịch sử chạy. " +
-        "Dùng để chuyển sang máy/trình duyệt khác hoặc phòng khi xoá dữ liệu trình duyệt.");
-      this.btnBackup = button("Sao lưu dữ liệu…", () => this._backup(), "primary");
-      this.btnRestore = button("Khôi phục từ file sao lưu…", () => this._restore());
-      bk.body.appendChild(el("div", { class: "row" }, this.btnBackup, this.btnRestore));
-      left.appendChild(bk.card);
-
-      // --- master gốc -------------------------------------------------------
-      const rs = card("Master gốc",
-        "Đưa danh sách sản phẩm, alias và quy tắc đặc thù về bản gốc đi kèm công cụ (bỏ mọi lần nạp master trước đó).");
-      this.btnReset = button("Khôi phục master gốc…", () => this._reset(), "danger");
-      rs.body.appendChild(el("div", { class: "row" }, this.btnReset));
-      left.appendChild(rs.card);
-
-      // --- thông tin --------------------------------------------------------
-      const inf = card("Phiên bản & nơi lưu dữ liệu");
-      this.infoBox = el("table", { class: "kv info-kv" });
-      inf.body.appendChild(this.infoBox);
-      this.histBox = el("div", { class: "hist" });
-      inf.body.appendChild(this.histBox);
-      left.appendChild(inf.card);
-
-      // --- special rules ----------------------------------------------------
-      const sr = card("Quy tắc đặc thù (special_rules.json)",
-        "Danh sách hoạt chất / mã sản phẩm được đối chiếu theo quy tắc riêng. Có thể sửa trực tiếp rồi bấm Áp dụng, " +
-        "hoặc nạp một file special_rules.json. Áp dụng xong master được chuẩn hoá lại.");
-      this.lbRules = el("div", { class: "muted small" });
-      this.taRules = el("textarea", { class: "rules mono", spellcheck: "false", wrap: "off" });
-      this.btnApply = button("Áp dụng nội dung đã sửa", () => this._applyRules(), "primary");
-      this.btnLoadRules = button("Nạp file…", () => this._loadRules());
-      this.btnSaveRules = button("Tải về", () => this._downloadRules());
-      this.btnRevert = button("Hoàn tác sửa", () => this._fillRules());
-      sr.body.append(this.lbRules, this.taRules,
-        el("div", { class: "row" }, this.btnApply, this.btnRevert, el("span", { class: "grow" }), this.btnLoadRules, this.btnSaveRules));
-      sr.card.classList.add("rules-card");
-      right.appendChild(sr.card);
+      const s = card("Quy tắc đặc thù", "Chỉ để đọc. Quy tắc đi kèm công cụ; muốn thay đổi hãy liên hệ người quản lý công cụ.");
+      this.rulesBox = s.body;
+      col.appendChild(s.card);
     }
 
     refresh() {
-      const s = TX.app.getSettings() || {};
-      const canAsk = typeof window.showSaveFilePicker === "function";
-      const mode = s.saveMode === "download" || !canAsk ? "download" : "ask";
-      this.rbAsk.checked = mode === "ask";
-      this.rbDl.checked = mode === "download";
-      this._fillInfo();
+      this._fillHistory();
       this._fillRules();
     }
 
-    _fillInfo() {
-      const i = TX.app.info() || {};
-      const ri = i.rulesInfo || {};
-      const ii = i.importInfo;
-      const verEl = document.querySelector("meta[name='tx-build']");
-      const rows = [
-        ["Phiên bản", `${i.version || TX.VERSION || ""}` + (verEl ? `  ·  bản dựng ${verEl.content}` : "")],
-        ["Nơi lưu dữ liệu", (STORAGE_VN[i.storage] || String(i.storage || "—")) +
-          (i.storageError ? `\nLý do: ${i.storageError}` : "")],
-        ["Master", `${i.productCount || 0} sản phẩm` + (ii ? ` · nạp lúc ${D.fmtTime(ii.ImportedAt)} · ${ii.SourceName || ""}` : "")],
-        ["Cặp tên đã duyệt", String(i.aliasCount || 0)],
-        ["Quy tắc đặc thù", ri.id !== undefined
-          ? `${ri.id || "—"} · ${ri.activeIngredients || 0} hoạt chất · ${ri.productCodes || 0} mã SP · ${ri.representatives || 0} đại diện`
-          : "—"],
-        ["Ngưỡng đối chiếu", "khớp ≥ 0.97 · cần duyệt ≥ 0.80"],
-      ];
-      D.clear(this.infoBox);
-      const tb = el("tbody");
-      for (const [k, v] of rows) {
-        const td = el("td", { text: v });
-        if (k === "Nơi lưu dữ liệu" && i.storage === "memory") td.classList.add("danger-text");
-        tb.appendChild(el("tr", null, el("td", { class: "k", text: k }), td));
-      }
-      this.infoBox.appendChild(tb);
-
+    _fillHistory() {
       D.clear(this.histBox);
       let hist = [];
       try { hist = TX.app.runHistory() || []; } catch (_e) { hist = []; }
-      if (!hist.length) return;
-      this.histBox.appendChild(el("div", { class: "subtitle", text: `Các lần chạy gần đây (${hist.length})` }));
-      const t = el("table", { class: "hist-table" });
-      t.appendChild(el("thead", null, el("tr", null, ...["RunId", "Lúc", "File", "Khớp", "Cần duyệt", "Tìm thấy tên", "Thiếu TT", "Không khớp", "Lỗi"]
-        .map((x) => el("th", { text: x })))));
-      const b = el("tbody");
+      if (!hist.length) {
+        this.histBox.appendChild(el("div", { class: "muted", text: "Chưa có lần chạy nào." }));
+        return;
+      }
       hist = hist.slice().sort((x, y) => (Number(y.runId) || 0) - (Number(x.runId) || 0));   // mới nhất trước
-      for (const h of hist.slice(0, 10)) {
-        const c = h.counts || {}, src = h.source || {};
-        b.appendChild(el("tr", null, ...[h.runId, D.fmtTime(h.at), `${src.name || ""}${src.sheet ? " / " + src.sheet : ""}`,
-          c.MATCH, c.REVIEW, c.FOUND_NAME, c.INCOMPLETE, c.NO_MATCH, c.ERROR]
-          .map((x) => { const t = x === undefined || x === null ? "" : String(x); return el("td", { text: t, title: t }); })));
-      }
-      t.appendChild(b);
-      this.histBox.appendChild(el("div", { class: "hist-wrap" }, t));
-    }
-
-    _fillRules() {
-      let rules = null;
-      try { rules = TX.app.getSpecialRules(); } catch (e) { rules = null; }
-      this.taRules.value = rules ? JSON.stringify(rules, null, 2) : "";
-      const ri = (TX.app.info() || {}).rulesInfo || {};
-      this.lbRules.textContent = ri.id !== undefined
-        ? `Đang dùng: ${ri.id || "—"} · ${ri.activeIngredients || 0} hoạt chất · ${ri.productCodes || 0} mã SP · ${ri.representatives || 0} đại diện`
-        : "";
-    }
-
-    async _saveMode() {
-      const mode = this.rbAsk.checked ? "ask" : "download";
-      try {
-        await TX.app.saveSettings({ saveMode: mode });
-        this.lbMsg.textContent = "Đã lưu.";
-        setTimeout(() => { this.lbMsg.textContent = ""; }, 2500);
-      } catch (e) {
-        D.error("Không lưu được cấu hình", D.errText(e));
-      }
-    }
-
-    async _backup() {
-      await D.guard(this.btnBackup, "Sao lưu thất bại", async () => {
-        const r = await TX.app.exportBackup();
-        if (r && r.fileName && r.how !== "cancelled") {
-          D.toast(r.how === "download" ? `Đã tải về: ${r.fileName}` : `Đã sao lưu: ${r.fileName}`, "ok");
-        }
+      const sum = (a, b) => (a === undefined && b === undefined ? undefined : (a || 0) + (b || 0));
+      const rows = hist.slice(0, 10).map((x) => {
+        const c = x.counts || {}, src = x.source || {};
+        // 4 nhóm như bảng kết quả: Tìm thấy tên -> Cần duyệt, Thiếu thông tin -> Không khớp
+        return [x.runId, D.fmtTime(x.at), `${src.name || ""}${src.sheet ? " / " + src.sheet : ""}`,
+          c.MATCH, sum(c.REVIEW, c.FOUND_NAME), sum(c.NO_MATCH, c.INCOMPLETE), c.ERROR];
       });
+      this.histBox.appendChild(table(["Lần", "Lúc", "File", "Khớp", "Cần duyệt", "Không khớp", "Lỗi"], rows));
     }
 
-    async _restore(given) {
-      const f = given || await D.pickFile(".json,application/json");
-      if (!f) return;
-      const ok = await D.confirm("Khôi phục dữ liệu",
-        `Thay TOÀN BỘ dữ liệu hiện tại (master, alias, quy tắc, cấu hình) bằng nội dung file:\n${f.name}?`,
-        "Khôi phục", "Huỷ");
-      if (!ok) return;
-      const b = D.busy("Đang khôi phục…");
-      try { await TX.app.importBackup(f); } catch (e) {
-        b.close();
-        return D.error("Khôi phục thất bại", D.errText(e));
+    /** Tóm tắt quy tắc đặc thù cho người đọc — dựng từ quy tắc đang dùng + master (không hiện JSON). */
+    _fillRules() {
+      const box = this.rulesBox;
+      D.clear(box);
+      let rules = null, master = [];
+      try { rules = TX.app.getSpecialRules(); } catch (_e) { rules = null; }
+      try { master = TX.app.searchMaster("", "", 100000) || []; } catch (_e) { master = []; }
+      if (!rules || !rules.rule) {
+        box.appendChild(el("div", { class: "muted", text: "Không có quy tắc đặc thù nào." }));
+        return;
       }
-      b.close();
-      UI.bus.emit("data-changed");
-      D.info("Đã khôi phục", "Dữ liệu đã được khôi phục từ file sao lưu.");
-    }
+      const byCode = new Map(master.map((m) => [String(m.ProductCode), m]));
+      const special = master.filter((m) => m.IsSpecial);
+      const reps = Array.isArray(rules.representatives) ? rules.representatives : [];
 
-    async _reset() {
-      const ok = await D.confirm("Khôi phục master gốc",
-        "Đưa master về bản gốc đi kèm công cụ?\n\nDanh sách sản phẩm, các cặp tên đã duyệt (alias) và quy tắc đặc thù " +
-        "trở về bản gốc. Cấu hình và lịch sử chạy được giữ nguyên.\n\nNên sao lưu dữ liệu trước.", "Khôi phục", "Huỷ");
-      if (!ok) return;
-      const b = D.busy("Đang khôi phục master gốc…");
-      try { await TX.app.resetToSeed(); } catch (e) {
-        b.close();
-        return D.error("Không khôi phục được", D.errText(e));
-      }
-      b.close();
-      UI.bus.emit("data-changed");
-      D.toast("Đã khôi phục master gốc.", "ok");
-    }
+      const p = (t) => el("p", { class: "rules-text", text: t });
+      box.append(
+        el("div", { class: "subtitle", text: "1. Sản phẩm đối chiếu theo quy tắc riêng" }),
+        p(`Có ${special.length} sản phẩm trong master (chủ yếu mỹ phẩm, thực phẩm chức năng, vitamin tổng hợp) ` +
+          "không đối chiếu theo cách thông thường. Với các sản phẩm này:"),
+        el("ul", { class: "rules-list" },
+          el("li", { text: "Dòng input chỉ cần trùng MỘT hoạt chất của sản phẩm là sản phẩm được đưa ra làm ứng viên." }),
+          el("li", { text: "Hàm lượng KHÔNG được kiểm tra (số ở cột hàm lượng của các sản phẩm này thường là quy cách: 30 viên, 7g, 200ml…)." }),
+          el("li", { text: "Kết quả luôn là “Cần duyệt” — công cụ không tự kết luận Khớp; người dùng phải xem và xác nhận." })),
+        p("Danh sách sản phẩm áp dụng:"),
+        special.length
+          ? table(["Mã SP", "Tên sản phẩm", "Hoạt chất (master)"],
+            special.map((m) => [m.ProductCode, m.ProductName, m.ActiveIngredient || "(không có hoạt chất)"]), "rules-table")
+          : el("div", { class: "muted", text: "Không có sản phẩm nào trong master hiện tại thuộc quy tắc này." }));
 
-    async _setRules(obj, label) {
-      const b = D.busy("Đang áp dụng quy tắc và chuẩn hoá lại master…");
-      try { await TX.app.setSpecialRules(obj); } catch (e) {
-        b.close();
-        return D.error("Quy tắc không hợp lệ", D.errText(e));
+      if (reps.length) {
+        box.append(
+          el("div", { class: "subtitle", text: "2. Sản phẩm so theo tên chung" }),
+          p("Một số sản phẩm có thành phần phức tạp nhưng hồ sơ mời thầu thường ghi bằng tên chung. " +
+            "Các sản phẩm dưới đây được so như thể master ghi theo tên chung đó (vẫn kiểm tra tên và hàm lượng bình thường):"),
+          table(["Mã SP", "Tên sản phẩm", "Được so như"], reps.map((r) => {
+            const m = byCode.get(String(r.product));
+            const as = [r.name, r.strength, r.pack ? `quy cách ${r.pack}` : ""].filter(Boolean).join(" · ");
+            return [r.product, m ? m.ProductName : "(không có trong master)", as];
+          }), "rules-table"));
       }
-      b.close();
-      UI.bus.emit("data-changed");
-      D.toast(`Đã áp dụng quy tắc đặc thù${label ? " từ " + label : ""}.`, "ok");
-    }
-    async _applyRules() {
-      let obj;
-      try { obj = JSON.parse(this.taRules.value); } catch (e) {
-        return D.error("JSON không hợp lệ", `Nội dung không phải JSON hợp lệ:\n${e.message}`);
-      }
-      const ok = await D.confirm("Áp dụng quy tắc", "Áp dụng nội dung đã sửa và chuẩn hoá lại master?");
-      if (ok) await this._setRules(obj, "");
-    }
-    async _loadRules(given) {
-      const f = given || await D.pickFile(".json,application/json");
-      if (!f) return;
-      let obj;
-      try { obj = JSON.parse(await f.text()); } catch (e) {
-        return D.error("JSON không hợp lệ", `${f.name}:\n${e.message}`);
-      }
-      const ok = await D.confirm("Nạp quy tắc", `Thay quy tắc đặc thù bằng nội dung file:\n${f.name}?`);
-      if (ok) await this._setRules(obj, f.name);
-    }
-    _downloadRules() {
-      let rules;
-      try { rules = TX.app.getSpecialRules(); } catch (e) { return D.error("Lỗi", D.errText(e)); }
-      D.downloadBlob("special_rules.json", new Blob([JSON.stringify(rules, null, 2) + "\n"], { type: "application/json" }));
     }
   }
 

@@ -222,6 +222,50 @@ def salt_alias_candidate(a: str, b: str) -> bool:
     return bool(sa) and sa == sb
 
 
+# ---------------------------------------------------------------
+# TÓM TẮT cho cột Cảnh báo (Candidate.name_note / amount_note).
+# Thứ tự ưu tiên người dùng chốt: HOẠT CHẤT trước — sai hoạt chất thì hàm lượng khớp cũng vô nghĩa,
+# nên hàm lượng chỉ được nói tới khi tên khớp (hoặc chỉ khác dạng muối).
+AMOUNT_SKIP = "không xét (hoạt chất chưa khớp)"
+_REL_LABEL = {R_NAME_LATIN: "khác cách viết", R_NAME_ALIAS: "cặp tên đã duyệt"}
+
+
+def _partial_name_note(hits: List[str], n_in: int, n_master: int) -> str:
+    """hits = tên hoạt chất của input có trong sản phẩm. n_in / n_master = số hoạt chất mỗi bên."""
+    if not hits:
+        return "KHÁC hoạt chất"
+    names = ", ".join(hits)
+    if len(hits) < n_in:
+        tail = f"; master có {n_master} hoạt chất" if n_master != n_in else ""
+        return f"chỉ khớp {len(hits)}/{n_in} hoạt chất của input ({names}){tail}"
+    if n_master != n_in:
+        return f"khớp {names} nhưng master có {n_master} hoạt chất, input có {n_in}"
+    return "khớp hoàn toàn"
+
+
+def _in_input_order(items: list, mine: List[Ingredient]) -> list:
+    """Các cặp đã ghép theo tên sắp xếp -> trả về theo thứ tự hoạt chất trong file input."""
+    pos = {id(x): i for i, x in enumerate(mine)}
+    return sorted(items, key=lambda t: pos[id(t[0])])
+
+
+def _amount_note(pairs: List[Tuple[Ingredient, Ingredient, Optional[str], bool]]) -> str:
+    """pairs = (input, master, kind, nới_tổng_vs_nồng_độ). Cái tệ nhất được nói trước."""
+    def show(x: Ingredient, y: Ingredient) -> str:
+        pre = f"{x.name}: " if len(pairs) > 1 else ""
+        return f"{pre}input {x.amount_display() or '?'} vs master {y.amount_display() or '?'}"
+    fail = [show(x, y) for x, y, k, _m in pairs if k is None]
+    if fail:
+        return "KHÁC (" + "; ".join(fail) + ")"
+    equiv = [show(x, y) for x, y, k, _m in pairs if k == "equivalent"]
+    if equiv:
+        return "chỉ khớp ở mốc quy đổi, hàm lượng chính khác (" + "; ".join(equiv) + ")"
+    mixed = [show(x, y) for x, y, _k, m in pairs if m]
+    if mixed:
+        return "khớp nhưng CẦN KIỂM TAY quy cách (" + "; ".join(mixed) + ")"
+    return "khớp (" + " + ".join(x.amount_display() or "?" for x, _y, _k, _m in pairs) + ")"
+
+
 PERCENT_TO_MCG_PER_ML = Decimal(10000)      # 1% (w/v) = 1g/100ml = 10mg/ml = 10000 mcg/ml
 
 
@@ -351,6 +395,9 @@ def score_pair(row: ParsedRow, entry: MasterEntry,
         cand.score = 0.0
         cand.score_detail = {"count": 0.0}
         cand.reasons.append(f"{R_COUNT} ({len(mine)} vs {len(theirs)})")
+        hits = [x.name for x in mine if any(_name_relation(x.name, y.name, alias) for y in theirs)]
+        cand.name_note = _partial_name_note(hits, len(mine), len(theirs))
+        cand.amount_note = AMOUNT_SKIP
         return cand
 
     # sắp theo khoá tên để thứ tự không ảnh hưởng
@@ -362,8 +409,11 @@ def score_pair(row: ParsedRow, entry: MasterEntry,
     n_salt_only = 0
     n_primary = n_equiv = n_fail = 0
     eq_ranks: List[int] = []
+    rels: List[Tuple[Ingredient, Ingredient, Optional[str]]] = []
+    amounts: List[Tuple[Ingredient, Ingredient, Optional[str], bool]] = []
     for x, y in zip(a_sorted, b_sorted):
         rel = _name_relation(x.name, y.name, alias)
+        rels.append((x, y, rel))
         if rel:
             name_hits += NAME_SCORE.get(rel, 1.0)
             cand.reasons.append(f"{x.name} ~ {y.name}: {rel}")
@@ -376,8 +426,10 @@ def score_pair(row: ParsedRow, entry: MasterEntry,
                 + ("  [chỉ khác dạng muối — cân nhắc thêm vào AliasMap]"
                    if salt_alias_candidate(x.name, y.name) else ""))
         kind = _amount_relation(x, y)
+        mixed = False
         if kind is None and _mixed_total_equal(x, y):
             kind = "primary"
+            mixed = True
             cand.check_notes.append(
                 f"{x.name}: input {x.amount_display()} vs master {y.amount_display()} — "
                 "một bên là nồng độ theo thể tích, bên kia là tổng; tử số bằng nhau nên coi là khớp, "
@@ -399,6 +451,7 @@ def score_pair(row: ParsedRow, entry: MasterEntry,
                 f"{x.name}: {why} "
                 f"({x.amount_display() or '?'} vs {y.amount_display() or '?'})")
         eq_ranks.append(_eq_rank(x, y))
+        amounts.append((x, y, kind, mixed))
 
     name_score = name_hits / n
     amount_score = (n_primary + n_equiv) / n
@@ -413,6 +466,23 @@ def score_pair(row: ParsedRow, entry: MasterEntry,
             cand.found_kind = "SALT_ONLY"
         elif name_score < 1.0:
             cand.found_kind = "SALT_AND_STRENGTH"
+
+    # --- tóm tắt: hoạt chất trước, hàm lượng sau ----------------
+    if name_score == 1.0:
+        odd: Dict[str, List[str]] = {}
+        for x, y, r in _in_input_order(rels, mine):
+            if r in _REL_LABEL:
+                odd.setdefault(_REL_LABEL[r], []).append(f"{x.name} ~ {y.name}")
+        cand.name_note = ("khớp hoàn toàn" if not odd else
+                          "khớp (" + "; ".join(f"{k}: {', '.join(v)}" for k, v in odd.items()) + ")")
+        cand.amount_note = _amount_note(_in_input_order(amounts, mine))
+    elif name_hits + n_salt_only == n:
+        cand.name_note = "chỉ khác dạng muối (" + ", ".join(f"{a} ~ {b}" for a, b in cand.alias_pairs) + ")"
+        cand.amount_note = _amount_note(_in_input_order(amounts, mine))
+    else:
+        hits = [x.name for x in mine if any(_name_relation(x.name, y.name, alias) for y in theirs)]
+        cand.name_note = _partial_name_note(hits, len(mine), len(theirs))
+        cand.amount_note = AMOUNT_SKIP
 
     # GATE TÊN: chỉ cần MỘT thành phần khác tên là loại cả sản phẩm.
     if name_score < 1.0:
@@ -472,6 +542,11 @@ def _special_candidates(row: ParsedRow, index: MasterIndex
                 in_pa, in_pu = q[0]["amount"], q[0]["unit"]
         c.pack_rank = _pack_rank(in_pa, in_pu, sp.pack_amount, sp.pack_unit)
         c.reasons.append(f"khớp 1 trong {len(sp.members)} hoạt chất: {hit} · {sp.rule.id}")
+        keys = [(norm_key(m), vn_latin_key(m)) for m in sp.members]
+        hits = [i.name for i in row.ingredients
+                if i.name and any(norm_key(i.name) == mk or vn_latin_key(i.name) == ml for mk, ml in keys)]
+        c.name_note = _partial_name_note(hits, len(in_names), len(sp.members)) + " · rule đặc thù"
+        c.amount_note = "bỏ qua theo rule đặc thù — cần xác nhận"
         # Khớp theo rule đặc thù KHÔNG tự quyết: luôn đưa vào CẦN DUYỆT để người dùng xác nhận.
         c.needs_review = True
         out.append((c, f"[{sp.rule.id}] chỉ khớp 1/{len(sp.members)} hoạt chất ({hit}), "

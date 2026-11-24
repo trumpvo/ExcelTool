@@ -9,7 +9,10 @@ from PySide6.QtGui import QColor, QPalette
 from src.core.models import ST_ERROR, ST_FOUND, ST_INCOMPLETE, ST_MATCH, ST_NO_MATCH, ST_REVIEW
 
 # Thứ tự NHÓM khi sắp xếp mặc định: chắc chắn nhất lên trước, lỗi xuống cuối
-STATUS_ORDER = [ST_MATCH, ST_REVIEW, ST_FOUND, ST_INCOMPLETE, ST_NO_MATCH, ST_ERROR]
+# Trên giao diện chỉ còn 4 nhóm (người dùng chốt 2026-11-24). Lõi vẫn giữ 6 trạng thái vì luật khác nhau
+# (chỉ 'Tìm thấy tên' mới duyệt alias được, 'Thiếu thông tin' không có ứng viên); xem view_status.
+STATUS_ORDER = [ST_MATCH, ST_REVIEW, ST_NO_MATCH, ST_ERROR]
+MERGED_INTO = {ST_FOUND: ST_REVIEW, ST_INCOMPLETE: ST_NO_MATCH}
 STATUS_RANK = {s: i for i, s in enumerate(STATUS_ORDER)}
 
 # label · icon · nền cả dòng (rất nhạt) · nền ô trạng thái · chữ ô trạng thái
@@ -27,10 +30,24 @@ REJECTED_BG = "#e4e4e7"      # người dùng đã loại
 
 _FINAL_VN = {
     ST_MATCH: "Khớp", ST_NO_MATCH: "Không khớp", ST_ERROR: "Lỗi",
-    "TÌM THẤY TÊN – CẦN ĐÁNH GIÁ": "Chờ đánh giá", "CHỜ XÁC NHẬN": "Chờ xác nhận",
-    "INPUT THIẾU THÔNG TIN": "Thiếu thông tin", "ĐÃ XÁC NHẬN": "Đã xác nhận",
+    "TÌM THẤY TÊN – CẦN ĐÁNH GIÁ": "Chờ xác nhận", "CHỜ XÁC NHẬN": "Chờ xác nhận",
+    "INPUT THIẾU THÔNG TIN": "Không khớp", "ĐÃ XÁC NHẬN": "Đã xác nhận",
     "ĐÃ LOẠI": "Đã loại", "ĐỂ SAU": "Để sau",
 }
+
+
+def view_status(res) -> str:
+    """Trạng thái để HIỂN THỊ / gom nhóm / lọc / đếm trên bảng.
+
+    Người dùng Xác nhận -> Khớp; Loại -> Không khớp. res.status (kết quả tự động) giữ nguyên cho file
+    xuất và để 'Bỏ quyết định' đưa dòng về nhóm cũ.
+    """
+    if res.status in (ST_REVIEW, ST_FOUND, ST_NO_MATCH):
+        if res.review_decision == "ACCEPT":
+            return ST_MATCH
+        if res.review_decision == "REJECT":
+            return ST_NO_MATCH
+    return MERGED_INTO.get(res.status, res.status)
 
 
 def vn_status(code: str) -> str:

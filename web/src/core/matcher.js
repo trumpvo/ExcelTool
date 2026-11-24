@@ -239,6 +239,40 @@
     return Boolean(sa) && sa === sb;
   }
 
+  // matcher.py: TÓM TẮT cho cột Cảnh báo (Candidate.name_note / amount_note).
+  // Hoạt chất trước — sai hoạt chất thì hàm lượng khớp cũng vô nghĩa.
+  const AMOUNT_SKIP = "không xét (hoạt chất chưa khớp)";
+  const _REL_LABEL = new Map([[R_NAME_LATIN, "khác cách viết"], [R_NAME_ALIAS, "cặp tên đã duyệt"]]);
+
+  // matcher.py: _partial_name_note
+  function _partial_name_note(hits, n_in, n_master) {
+    if (!hits.length) return "KHÁC hoạt chất";
+    const names = hits.join(", ");
+    if (hits.length < n_in) {
+      const tail = n_master !== n_in ? `; master có ${n_master} hoạt chất` : "";
+      return `chỉ khớp ${hits.length}/${n_in} hoạt chất của input (${names})${tail}`;
+    }
+    if (n_master !== n_in) return `khớp ${names} nhưng master có ${n_master} hoạt chất, input có ${n_in}`;
+    return "khớp hoàn toàn";
+  }
+
+  // matcher.py: _in_input_order
+  function _in_input_order(items, mine) {
+    return items.map((t) => [mine.indexOf(t[0]), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  }
+
+  // matcher.py: _amount_note — pairs = [input, master, kind, nới_tổng_vs_nồng_độ]
+  function _amount_note(pairs) {
+    const show = (x, y) => `${pairs.length > 1 ? `${x.name}: ` : ""}input ${x.amount_display() || "?"} vs master ${y.amount_display() || "?"}`;
+    const fail = pairs.filter((t) => t[2] === null).map((t) => show(t[0], t[1]));
+    if (fail.length) return "KHÁC (" + fail.join("; ") + ")";
+    const equiv = pairs.filter((t) => t[2] === "equivalent").map((t) => show(t[0], t[1]));
+    if (equiv.length) return "chỉ khớp ở mốc quy đổi, hàm lượng chính khác (" + equiv.join("; ") + ")";
+    const mixed = pairs.filter((t) => t[3]).map((t) => show(t[0], t[1]));
+    if (mixed.length) return "khớp nhưng CẦN KIỂM TAY quy cách (" + mixed.join("; ") + ")";
+    return "khớp (" + pairs.map((t) => t[0].amount_display() || "?").join(" + ") + ")";
+  }
+
   const PERCENT_TO_MCG_PER_ML = new Decimal(10000);   // 1% (w/v) = 10mg/ml = 10000 mcg/ml
 
   // matcher.py: _conc
@@ -342,6 +376,9 @@
       cand.score = 0.0;
       cand.score_detail = { count: 0.0 };
       cand.reasons.push(`${R_COUNT} (${mine.length} vs ${theirs.length})`);
+      const hits = mine.filter((x) => theirs.some((y) => _name_relation(x.name, y.name, alias))).map((x) => x.name);
+      cand.name_note = _partial_name_note(hits, mine.length, theirs.length);
+      cand.amount_note = AMOUNT_SKIP;
       return cand;
     }
 
@@ -352,10 +389,11 @@
 
     const n = a_sorted.length || 1;
     let name_hits = 0.0, n_salt_only = 0, n_primary = 0, n_equiv = 0, n_fail = 0;
-    const eq_ranks = [];
+    const eq_ranks = [], rels = [], amounts = [];
     for (let k = 0; k < Math.min(a_sorted.length, b_sorted.length); k++) {
       const x = a_sorted[k], y = b_sorted[k];
       const rel = _name_relation(x.name, y.name, alias);
+      rels.push([x, y, rel]);
       if (rel) {
         name_hits += rel in NAME_SCORE ? NAME_SCORE[rel] : 1.0;
         cand.reasons.push(`${x.name} ~ ${y.name}: ${rel}`);
@@ -369,8 +407,10 @@
           + (salt_alias_candidate(x.name, y.name) ? "  [chỉ khác dạng muối — cân nhắc thêm vào AliasMap]" : ""));
       }
       let kind = _amount_relation(x, y);
+      let mixed = false;
       if (kind === null && _mixed_total_equal(x, y)) {
         kind = "primary";
+        mixed = true;
         cand.check_notes.push(
           `${x.name}: input ${x.amount_display()} vs master ${y.amount_display()} — `
           + "một bên là nồng độ theo thể tích, bên kia là tổng; tử số bằng nhau nên coi là khớp, "
@@ -391,6 +431,7 @@
         cand.reasons.push(`${x.name}: ${why} (${x.amount_display() || "?"} vs ${y.amount_display() || "?"})`);
       }
       eq_ranks.push(_eq_rank(x, y));
+      amounts.push([x, y, kind, mixed]);
     }
 
     const name_score = name_hits / n;
@@ -402,6 +443,28 @@
       if (name_score === 1.0 && n_fail) cand.found_kind = "STRENGTH_DIFF";
       else if (name_score < 1.0 && !n_fail) cand.found_kind = "SALT_ONLY";
       else if (name_score < 1.0) cand.found_kind = "SALT_AND_STRENGTH";
+    }
+
+    // --- tóm tắt: hoạt chất trước, hàm lượng sau (matcher.py)
+    if (name_score === 1.0) {
+      const odd = new Map();
+      for (const [x, y, r] of _in_input_order(rels, mine)) {
+        if (_REL_LABEL.has(r)) {
+          const k = _REL_LABEL.get(r);
+          if (!odd.has(k)) odd.set(k, []);
+          odd.get(k).push(`${x.name} ~ ${y.name}`);
+        }
+      }
+      cand.name_note = !odd.size ? "khớp hoàn toàn"
+        : "khớp (" + [...odd].map(([k, v]) => `${k}: ${v.join(", ")}`).join("; ") + ")";
+      cand.amount_note = _amount_note(_in_input_order(amounts, mine));
+    } else if (name_hits + n_salt_only === n) {
+      cand.name_note = "chỉ khác dạng muối (" + cand.alias_pairs.map(([a, b]) => `${a} ~ ${b}`).join(", ") + ")";
+      cand.amount_note = _amount_note(_in_input_order(amounts, mine));
+    } else {
+      const hits = mine.filter((x) => theirs.some((y) => _name_relation(x.name, y.name, alias))).map((x) => x.name);
+      cand.name_note = _partial_name_note(hits, mine.length, theirs.length);
+      cand.amount_note = AMOUNT_SKIP;
     }
 
     // GATE TÊN: chỉ cần MỘT thành phần khác tên là loại cả sản phẩm.
@@ -465,6 +528,11 @@
       }
       c.pack_rank = _pack_rank(in_pa, in_pu, sp.pack_amount, sp.pack_unit);
       c.reasons.push(`khớp 1 trong ${sp.members.length} hoạt chất: ${hit} · ${sp.rule.id}`);
+      const keys = sp.members.map((m) => [norm_key(m), vn_latin_key(m)]);
+      const hits = row.ingredients.filter((i) => i.name
+        && keys.some(([mk, ml]) => norm_key(i.name) === mk || vn_latin_key(i.name) === ml)).map((i) => i.name);
+      c.name_note = _partial_name_note(hits, in_names.length, sp.members.length) + " · rule đặc thù";
+      c.amount_note = "bỏ qua theo rule đặc thù — cần xác nhận";
       // Khớp theo rule đặc thù KHÔNG tự quyết: luôn đưa vào CẦN DUYỆT.
       c.needs_review = true;
       out.push([c, `[${sp.rule.id}] chỉ khớp 1/${sp.members.length} hoạt chất (${hit}), `

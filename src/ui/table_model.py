@@ -16,7 +16,7 @@ from src.core.models import (
     MatchResult, ST_ERROR, ST_FOUND, ST_INCOMPLETE, ST_MATCH, ST_NO_MATCH, ST_REVIEW,
 )
 from src.ui.style import (
-    CONFIRMED_BG, REJECTED_BG, STATUS_INFO, STATUS_RANK, qcolor, vn_final, vn_status, vn_warning,
+    CONFIRMED_BG, REJECTED_BG, STATUS_INFO, STATUS_RANK, qcolor, view_status, vn_final, vn_status, vn_warning,
 )
 
 # (khoá, tiêu đề, độ rộng). Tier / Điểm / Quyết bởi / ActiveIngredient(master) / Ứng viên
@@ -27,9 +27,10 @@ COLUMNS = [
     ("raw_strength", "Hàm lượng (file)", 120),
     ("parsed", "Sau bóc tách", 170),
     ("status", "Kết quả", 132),
+    ("matched_ingredient", "Hoạt chất (master)", 170),
+    ("matched_strength", "Hàm lượng (master)", 150),
     ("matched_code", "Mã SP", 92),
     ("matched_name", "Tên SP (master)", 170),
-    ("matched_strength", "Hàm lượng (master)", 150),
     ("warnings", "Cảnh báo", 240),
     ("review", "Duyệt", 92),
     ("final", "Kết quả cuối", 120),
@@ -91,19 +92,19 @@ class ResultTableModel(QAbstractTableModel):
             return None
         row = self._rows[index.row()]
         key = KEYS[index.column()]
-        status = row.get("status")
+        status = view_status(self._results[index.row()])
 
         if role == Qt.DisplayRole:
             v = row.get(key, "")
             v = "" if v is None else str(v)
             if key == "status":
-                return vn_status(v)
+                return vn_status(status)
             if key == "final":
                 return vn_final(v)
             if key == "review":
                 return REVIEW_LABEL.get(v, v)
             if key == "warnings":
-                return "; ".join(vn_warning(w) for w in self._results[index.row()].warnings)
+                return "; ".join(vn_warning(w) for w in self._results[index.row()].display_warnings())
             return v
         if role == Qt.EditRole:
             return row.get(key, "")
@@ -126,7 +127,9 @@ class ResultTableModel(QAbstractTableModel):
                 return QBrush(qcolor(STATUS_INFO[status]["fg"]))
             if row.get("final") == "ĐÃ LOẠI":
                 return QBrush(QColor("#71717a"))
-            if key == "warnings" and row.get("warnings"):
+            # dòng Khớp sạch chỉ có phần tóm tắt -> chữ thường; có cảnh báo thật hoặc chưa Khớp -> cam
+            res_w = self._results[index.row()]
+            if key == "warnings" and res_w.review_decision != "ACCEPT" and (res_w.warnings or status != ST_MATCH):
                 return QBrush(QColor("#9a3412"))
             return None
         if role == Qt.FontRole:
@@ -135,10 +138,10 @@ class ResultTableModel(QAbstractTableModel):
             return None
         if role == Qt.ToolTipRole:
             res = self._results[index.row()]
-            lines = [f"Dòng {res.source_row} — {vn_status(res.status)}"]
-            if res.warnings:
+            lines = [f"Dòng {res.source_row} — {vn_status(view_status(res))}"]
+            if res.display_warnings():
                 lines.append("Cảnh báo:")
-                lines += [f"  • {vn_warning(w)}" for w in res.warnings]
+                lines += [f"  • {vn_warning(w)}" for w in res.display_warnings()]
             return "\n".join(lines)
         if role == Qt.TextAlignmentRole and key == "source_row":
             return int(Qt.AlignRight | Qt.AlignVCenter)
@@ -147,7 +150,7 @@ class ResultTableModel(QAbstractTableModel):
     def _sort_key(self, r: int, key: str):
         res = self._results[r]
         if key in ("status", "final"):
-            return (STATUS_RANK.get(res.status, 99), res.source_row)
+            return (STATUS_RANK.get(view_status(res), 99), res.source_row)
         if key == "source_row":
             return (res.source_row, 0)
         return (str(self._rows[r].get(key, "")).lower(), res.source_row)
@@ -196,10 +199,10 @@ class ResultFilterProxy(QSortFilterProxyModel):
     def filterAcceptsRow(self, source_row: int, parent: QModelIndex) -> bool:
         m = self.sourceModel()
         res = m.result_at(source_row)
-        if res is None or res.status not in self._allowed:
+        if res is None or view_status(res) not in self._allowed:
             return False
         if not self._text:
             return True
-        hay = " ".join(str(v) for v in m._rows[source_row].values()) + " " + vn_status(res.status) \
+        hay = " ".join(str(v) for v in m._rows[source_row].values()) + " " + vn_status(view_status(res)) \
             + " " + vn_final(m._rows[source_row].get("final", ""))
         return self._text in hay.lower()

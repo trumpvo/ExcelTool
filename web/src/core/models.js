@@ -97,6 +97,9 @@
       this.found_kind = o.found_kind ?? "";
       this.alias_pairs = o.alias_pairs ?? [];
       this.check_notes = o.check_notes ?? [];
+      // models.py: tóm tắt ưu tiên (hoạt chất trước, hàm lượng sau)
+      this.name_note = o.name_note ?? "";
+      this.amount_note = o.amount_note ?? "";
     }
   }
 
@@ -122,6 +125,41 @@
         for (const c of this.candidates) if (c.product_code === this.chosen_code) return c;
       }
       return this.candidates.length ? this.candidates[0] : null;
+    }
+
+    // models.py: match_summary
+    match_summary() {
+      const best = this.chosen_candidate();
+      if (best !== null && best.name_note) {
+        const out = [`Hoạt chất: ${best.name_note}`];
+        if (best.amount_note) out.push(`Hàm lượng: ${best.amount_note}`);
+        return out;
+      }
+      if (this.status === ST_NO_MATCH) return ["Hoạt chất: không có trong master"];
+      return [];
+    }
+
+    // models.py: confirmed_note
+    confirmed_note() {
+      const best = this.chosen_candidate();
+      if (this.review_decision === "ACCEPT" && best !== null) return `User đã xác nhận: ${best.product_code}-${best.product_name}`;
+      return null;
+    }
+
+    // models.py: detail_warnings — luôn đầy đủ (khung chi tiết)
+    detail_warnings() { return [...this.match_summary(), ...this.warnings]; }
+
+    // models.py: display_warnings — cột Cảnh báo; đã xác nhận thì chỉ còn dòng người dùng xác nhận
+    display_warnings() {
+      const note = this.confirmed_note();
+      if (note) return [note];
+      if (this.status === ST_MATCH) {
+        // models.py: Khớp thì không cần cảnh báo — TRỪ ghi chú "CẦN KIỂM TAY" (tổng vs nồng độ)
+        const best = this.chosen_candidate();
+        const notes = new Set(best ? best.check_notes : []);
+        return this.warnings.filter((w) => notes.has(w));
+      }
+      return this.detail_warnings();
     }
 
     final_label() {
@@ -151,7 +189,7 @@
         matched_name: best ? best.product_name : "",
         matched_ingredient: best ? (best.active_ingredient || "") : "",
         matched_strength: best ? (best.strength || "") : "",
-        warnings: this.warnings.join("; "),
+        warnings: this.display_warnings().join("; "),
         review: this.review_decision || "",
       };
     }

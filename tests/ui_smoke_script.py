@@ -23,7 +23,7 @@ from src.core.matcher import MasterIndex, match_row          # noqa: E402
 from src.core.parser import parse_row                        # noqa: E402
 from src.db import connect, init_schema                      # noqa: E402
 from src.ui.main_window import MainWindow                    # noqa: E402
-from src.ui.style import STATUS_ORDER                        # noqa: E402
+from src.ui.style import STATUS_ORDER, view_status           # noqa: E402
 from src.ui.tab_master import like_pattern                   # noqa: E402
 
 app = QApplication([])
@@ -69,7 +69,7 @@ app.processEvents()
 ranks = []
 for r in range(ct.proxy.rowCount()):
     src = ct.proxy.mapToSource(ct.proxy.index(r, 0)).row()
-    ranks.append(STATUS_ORDER.index(ct.model.result_at(src).status))
+    ranks.append(STATUS_ORDER.index(view_status(ct.model.result_at(src))))
 assert ranks == sorted(ranks), ranks
 assert "24" not in ct.chips["MATCH"].text()
 

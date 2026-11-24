@@ -78,7 +78,9 @@
       this.cbSt = D.select(COL_LETTERS, cm.Strength || "");
       this.cbAi.title = "Cột chứa tên hoạt chất — bắt buộc xác nhận, header mỗi file một khác";
       this.cbSt.title = "Cột chứa nồng độ / hàm lượng";
-      for (const c of [this.cbAi, this.cbSt]) { c.classList.add("col"); c.addEventListener("change", () => this._preview()); }
+      this.cbStt = D.select(COL_LETTERS, last.sttColumn || "");
+      this.cbStt.title = "Cột STT trong hồ sơ mời thầu — ghi vào cột C của file xuất (để trống nếu không cần)";
+      for (const c of [this.cbAi, this.cbSt, this.cbStt]) { c.classList.add("col"); c.addEventListener("change", () => this._preview()); }
 
       this.btnPv = button("Xem thử ▸", () => this._togglePreview());
       this.btnPv.classList.add("toggle");
@@ -89,7 +91,7 @@
       const lab = (t) => el("span", { class: "muted", text: t });
       const row1 = el("div", { class: "row" },
         lab("Sheet"), this.cbSheet, lab("Từ dòng"), this.spStart,
-        lab("Hoạt chất"), this.cbAi, lab("Hàm lượng"), this.cbSt, this.btnPv,
+        lab("Hoạt chất"), this.cbAi, lab("Hàm lượng"), this.cbSt, lab("STT"), this.cbStt, this.btnPv,
         el("span", { class: "grow" }), this.btnCancel, this.btnRun);
 
       // thanh tiến độ TỔNG nằm cùng dòng chọn file (đỡ tốn chiều cao ở màn hình 1366×768)
@@ -174,13 +176,11 @@
 
     _buildBottom() {
       this.lbSum = el("div", { class: "summary muted", text: "Chưa chạy." });
-      this.btnAlias = button("Duyệt cùng tên (dòng chọn)", () => this._approveAlias(), null,
-        "Dòng 'Tìm thấy tên' mà tên chỉ khác dạng muối: duyệt MỘT lần, áp cho mọi lần chạy sau (AliasMap). " +
-        "Giữ Ctrl (⌘) hoặc Shift khi bấm để chọn nhiều dòng.");
+      // Người dùng chốt 2026-11-24: bỏ nút "Duyệt cùng tên" và "Export theo template" khỏi giao diện.
+      // Hàm _approveAlias / _export(true) vẫn giữ — xuất theo template sẽ dùng lại khi có template + cấu hình chuẩn.
       this.btnExp = button("Export Excel", () => this._export(false), "primary");
-      this.btnExpT = button("Export theo template", () => this._export(true));
-      for (const b of [this.btnAlias, this.btnExp, this.btnExpT]) b.disabled = true;
-      return el("div", { class: "row bottom" }, this.lbSum, this.btnAlias, this.btnExpT, this.btnExp);
+      this.btnExp.disabled = true;
+      return el("div", { class: "row bottom" }, this.lbSum, this.btnExp);
     }
 
     _initSplitter() {
@@ -243,6 +243,7 @@
       try { guess = TX.app.guessColumns(this.wb, sheet) || {}; } catch (_e) { guess = {}; }
       if (guess.ActiveIngredient) this.cbAi.value = guess.ActiveIngredient;
       if (guess.Strength) this.cbSt.value = guess.Strength;
+      if (guess.STT) this.cbStt.value = guess.STT;
       this._preview();
     }
 
@@ -326,7 +327,7 @@
       const start = this._startRow();
       const sheet = this.cbSheet.value;
       try {
-        await TX.app.saveSettings({ lastInput: { sheet, columnMap: this._columnMap(), startRow: start } });
+        await TX.app.saveSettings({ lastInput: { sheet, columnMap: this._columnMap(), startRow: start, sttColumn: this.cbStt.value } });
       } catch (e) { console.warn("saveSettings", e); }
 
       this.running = true;
@@ -339,7 +340,7 @@
       this._showProgress(true);
       let out;
       try {
-        out = await TX.app.runCompare({ wb: this.wb, sheet, columnMap, startRow: start },
+        out = await TX.app.runCompare({ wb: this.wb, sheet, columnMap, startRow: start, sttColumn: this.cbStt.value },
           (phase, done, total) => { this._onProgress(phase, done, total); return !this.cancelReq; });
       } catch (e) {
         this._onFail(D.errText(e));
@@ -399,7 +400,7 @@
       this.source = out ? out.source : null;
       this._setResults(results);
       const ok = n > 0;
-      for (const b of [this.btnExp, this.btnExpT, this.btnAlias]) b.disabled = !ok;
+      this.btnExp.disabled = !ok;
       UI.bus.emit("run-done");
     }
     _onFail(msg) {
@@ -426,7 +427,7 @@
     _refreshChips() {
       const counts = {};
       for (const s of S.STATUS_ORDER) counts[s] = 0;
-      for (const r of this.table.results) counts[r.status] = (counts[r.status] || 0) + 1;
+      for (const r of this.table.results) { const vs = S.view_status(r); counts[vs] = (counts[vs] || 0) + 1; }
       for (const st of S.STATUS_ORDER) {
         const i = S.STATUS_INFO[st];
         this.chips[st].textContent = `${i.icon} ${i.label}  ${counts[st] || 0}`;
@@ -478,12 +479,12 @@
         this._syncButtons();
         return;
       }
-      const info = S.STATUS_INFO[res.status] || {};
+      const info = S.STATUS_INFO[S.view_status(res)] || {};
       const p = res.parsed;
       const trow = this.table.rowAt(row);
       const decided = trow.final || "";
       const head = el("p", { class: "d-head" }, el("b", { text: `Dòng ${res.source_row}` }), " ",
-        el("span", { class: "badge", text: S.vn_status(res.status),
+        el("span", { class: "badge", text: S.vn_status(S.view_status(res)),
           style: { background: info.cell || "#eee", color: info.fg || "#000" } }));
       if (res.review_decision) head.append(" → ", el("b", { text: decided }));
       const kv = [["Hoạt chất (file)", p ? p.raw_ingredient : ""], ["Hàm lượng (file)", p ? p.raw_strength : ""],
@@ -491,7 +492,10 @@
       const tbl = el("table", { class: "kv" }, el("tbody", null, ...kv.map(([k, v]) =>
         el("tr", null, el("td", { class: "k", text: k }), el("td", { text: v || "—" })))));
       const warns = el("ul", { class: "warns" });
-      if (res.warnings.length) for (const w of res.warnings) warns.appendChild(el("li", { text: S.vn_warning(w) }));
+      // khung chi tiết: dòng "User đã xác nhận" (nếu có) rồi vẫn giữ đủ tóm tắt + cảnh báo để tham khảo
+      const note = res.confirmed_note();
+      const dw = [...(note ? [note] : []), ...res.detail_warnings()];
+      if (dw.length) for (const w of dw) warns.appendChild(el("li", { text: S.vn_warning(w) }));
       else warns.appendChild(el("li", { class: "muted", text: "không có" }));
       const meta = `tier ${p ? p.tier : "—"} · điểm ${f2(res.score)} · quyết bởi ${res.decided_by || "—"}`;
       this.info.append(head, tbl, el("p", { class: "d-sub" }, el("b", { text: "Cảnh báo" })), warns,
@@ -508,6 +512,11 @@
         const tr = el("tr", null, ...vals.map((v) => el("td", {
           text: v === null || v === undefined ? "" : String(v),
           title: c.reasons && c.reasons.length ? c.reasons.join("\n") : (v === null || v === undefined ? "" : String(v)) })));
+        // sản phẩm người dùng ĐÃ xác nhận: tô xanh như "Khớp" để phân biệt với ứng viên khác
+        if (res.review_decision === "ACCEPT" && c.product_code === res.chosen_code) {
+          tr.classList.add("chosen");
+          tr.title = "Sản phẩm đã được xác nhận";
+        }
         tr.addEventListener("mousedown", () => this._selectCand(i));
         tr.addEventListener("dblclick", () => this._decide("ACCEPT"));
         this.candBody.appendChild(tr);
@@ -540,6 +549,8 @@
       const res = row !== null ? this.table.resultAt(row) : null;
       const can = !!res && DECIDABLE.has(res.status) && res.candidates.length > 0;
       this.btnOk.disabled = !(can && this._selectedCode() !== null);
+      // đang chọn đúng sản phẩm đã xác nhận -> ẩn nút; chọn ứng viên khác -> hiện để đổi sản phẩm
+      this.btnOk.hidden = !!res && res.review_decision === "ACCEPT" && this._selectedCode() === res.chosen_code;
       this.btnNo.disabled = !can;
       this.btnLater.disabled = !can;
       this.btnClear.disabled = !(can && !!res.review_decision);
@@ -552,23 +563,32 @@
       const code = decision === "ACCEPT" ? this._selectedCode() : null;
       if (decision === "ACCEPT" && !code) return;
       if (decision === "ACCEPT" && !res.candidates.length) return;
-      const prow = this.table.vt.currentIndex();
+      // Tìm dòng chờ kế tiếp TRƯỚC khi quyết: sau khi quyết, dòng vừa duyệt đổi nhóm (Xác nhận -> Khớp)
+      // nên bảng sắp/lọc lại và vị trí các dòng dịch đi.
+      const next = this._nextPendingKey(this.table.vt.currentIndex());
       this.table.decide(row, decision, code);
-      this._advance(prow);
+      this._advanceTo(next);
     }
 
-    /** Sau khi quyết: nhảy tới dòng KẾ TIẾP còn chờ quyết (theo thứ tự đang hiển thị). */
-    _advance(fromProw) {
+    /** Khoá (chỉ số trong results) của dòng KẾ TIẾP còn chờ quyết, theo thứ tự đang hiển thị. */
+    _nextPendingKey(fromProw) {
       const vt = this.table.vt;
       for (let r = fromProw + 1; r < vt.count; r++) {
         const res = this.table.resultAt(vt.keyAt(r));
-        if (res && DECIDABLE.has(res.status) && !res.review_decision) {
-          vt.select(r);
-          vt.focus();
-          return;
-        }
+        if (res && DECIDABLE.has(res.status) && !res.review_decision) return vt.keyAt(r);
       }
-      // không còn dòng chờ phía dưới: giữ nguyên dòng, làm mới khung chi tiết
+      return null;
+    }
+
+    /** Sau khi quyết: chọn lại dòng chờ đã nhớ ở vị trí mới. Không còn thì giữ dòng hiện tại. */
+    _advanceTo(key) {
+      const vt = this.table.vt;
+      const i = key === null ? -1 : vt.indexOf(key);
+      if (i >= 0) {
+        vt.select(i);
+        vt.focus();
+        return;
+      }
       this._showDetail(this._currentSourceRow());
     }
 
@@ -648,7 +668,8 @@
           }
           res = await this._withBusy(asks, () => TX.app.exportWithTemplate(results, tpl, name));
         } else {
-          res = await this._withBusy(asks, () => TX.app.exportPlain(results, name));
+          // Export Excel = mẫu cố định (data/export_template.xlsx), CHỈ các dòng Khớp (người dùng chốt 2026-11-24)
+          res = await this._withBusy(asks, () => TX.app.exportMatchTemplate(results, name));
         }
       } catch (e) {
         if (e && e.name === "AbortError") return;           // người dùng đóng hộp Lưu
@@ -656,9 +677,10 @@
         return D.warn("Không xuất được", D.errText(e));
       }
       if (!res || !res.fileName || res.how === "cancelled") return;     // đóng hộp Lưu
-      const where = res.how === "download"
+      const n = res.rows !== undefined ? `${res.rows} dòng Khớp\n\n` : "";
+      const where = n + (res.how === "download"
         ? `Đã tải về:\n${res.fileName}\n\n(trong thư mục Tải xuống của trình duyệt)`
-        : `Đã lưu:\n${res.fileName}`;
+        : `Đã lưu:\n${res.fileName}`);
       D.info("Đã xuất", where);
     }
     async _withBusy(asks, fn) {
@@ -678,6 +700,7 @@
           if (o.sheet !== undefined) { this.cbSheet.value = o.sheet; this._onSheet(o.sheet); }
           if (o.ai !== undefined) this.cbAi.value = o.ai;
           if (o.st !== undefined) this.cbSt.value = o.st;
+          if (o.stt !== undefined) this.cbStt.value = o.stt;
           if (o.startRow !== undefined) this.spStart.value = String(o.startRow);
           if (o.preview && !this.btnPv.classList.contains("on")) this._togglePreview();
           this._preview();
@@ -693,6 +716,16 @@
           this._syncButtons();
         },
         decide: (d) => this._decide(d),
+        setAllowed: (list) => this.table.setAllowed(list),
+        chipTexts: () => Object.fromEntries(S.STATUS_ORDER.map((s) => [s, this.chips[s].textContent])),
+        displayStatus: (src) => S.vn_status(S.view_status(this.table.results[src])),
+        selectKey: (k) => this.table.vt.select(this.table.vt.indexOf(k)),
+        viewKeys: () => this.table.vt.keys.slice(),
+        rawStatuses: () => this.table.vt.keys.map((k) => this.table.results[k].status),
+        cellText: (src, key) => this.table._display(src, key),
+        okHidden: () => this.btnOk.hidden,
+        chosenCandIdx: () => Array.from(this.candBody.children).findIndex((tr) => tr.classList.contains("chosen")),
+        candCount: () => this.candBody.children.length,
         selectCand: (i) => this._selectCand(i),
         approveAlias: () => this._approveAlias(),
         exportPlain: () => this._export(false),
@@ -701,7 +734,7 @@
         state: () => ({
           results: this.table.results.length, visible: this.table.visibleCount(),
           current: this._currentSourceRow(), summary: this.lbSum.textContent, phase: this.lbPhase.textContent,
-          viewStatuses: this.table.vt.keys.map((k) => this.table.results[k].status),
+          viewStatuses: this.table.vt.keys.map((k) => S.view_status(this.table.results[k])),
           sel: this.table.vt.selectedKeys(),
         }),
         table: this.table,
