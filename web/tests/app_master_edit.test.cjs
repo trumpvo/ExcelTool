@@ -30,3 +30,17 @@ test("updateProducts: Tên Sản Phẩm trống bị từ chối, master giữ n
   assert.strictEqual(res.updated, 0);
   assert.strictEqual(JSON.stringify(TX.app._state.products), before);
 });
+
+test("searchMaster: tìm theo mã sản phẩm (chứa chuỗi), kết hợp được với hoạt chất / hàm lượng", async () => {
+  await TX.app.init({ storage: "memory", force: true });
+  const all = TX.app.searchMaster("", "", 100000);
+  const code = all.find((r) => /^Atorvastatin/.test(r.ActiveIngredient || "")).ProductCode;
+  const one = TX.app.searchMaster("", "", 100000, code);
+  assert.ok(one.length >= 1 && one.every((r) => r.ProductCode.includes(code)));
+  assert.ok(one.some((r) => r.ProductCode === code));
+  const part = code.slice(2, 6);
+  const many = TX.app.searchMaster("", "", 100000, part);
+  assert.deepStrictEqual(many.map((r) => r.ProductCode), all.filter((r) => r.ProductCode.includes(part)).map((r) => r.ProductCode));
+  assert.strictEqual(TX.app.searchMaster("khong-co-hoat-chat-nay", "", 100000, part).length, 0);
+  assert.strictEqual(TX.app.searchMaster("", "", 100000, "  ").length, all.length, "ô mã để trống/khoảng trắng = không lọc");
+});

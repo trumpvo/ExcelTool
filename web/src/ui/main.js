@@ -17,8 +17,16 @@
       D.button("Đóng", () => { bar.hidden = true; }));
     bar.hidden = false;
   }
+  // Thông báo vô hại của trình duyệt, không phải lỗi của tool (Safari phát khi bảng đổi kích thước).
+  const BENIGN = /ResizeObserver loop/i;
   window.addEventListener("error", (ev) => {
     const m = ev.error ? D.errText(ev.error) : (ev.message || "Lỗi không rõ");
+    if (BENIGN.test(m)) { ev.preventDefault(); return; }
+    if (!ev.error && /^Script error\.?$/i.test(m)) {
+      // trình duyệt che chi tiết lỗi của script nạp từ file:// (Safari, web/index.html)
+      showError("Lỗi: trình duyệt không cho xem chi tiết lỗi (Script error). Hãy mở bản dist/ToolExcel.html để thấy lỗi cụ thể.");
+      return;
+    }
     showError("Lỗi: " + m);
   });
   window.addEventListener("unhandledrejection", (ev) => {
@@ -33,15 +41,15 @@
     if (!sb || !state.ready) return;
     const i = TX.app.info() || {};
     D.clear(sb);
+    // nhãn nhỏ có biểu tượng màu; "chạy hoàn toàn trên máy này…" nằm ở Disclaimer bên phải (shell.html)
+    const pill = (cls, ico, label, value) => D.el("span", { class: "sb-pill " + cls }, ico,
+      D.el("span", { class: "sb-lbl", text: label }), D.el("b", { text: value }));
+    const dot = D.el("span", { class: "sb-dot" });
     sb.append(
-      D.el("span", { text: `Master: ${i.productCount || 0} sản phẩm` }),
-      D.el("span", { class: "sep", text: "|" }),
-      D.el("span", { text: `Cặp tên đã duyệt: ${i.aliasCount || 0}` }),
-      D.el("span", { class: "sep", text: "|" }),
-      D.el("span", { class: i.storage === "memory" ? "danger-text" : "",
-        text: `Dữ liệu lưu: ${STORAGE_SHORT[i.storage] || i.storage || "—"}` }),
-      D.el("span", { class: "sep", text: "|" }),
-      D.el("span", { text: "Chạy hoàn toàn trên máy này, không gửi dữ liệu đi đâu" }));
+      pill("sb-master", D.icon("database"), "Master:", `${i.productCount || 0} sản phẩm`),
+      pill("sb-alias", D.icon("check"), "Cặp tên đã duyệt:", String(i.aliasCount || 0)),
+      pill("sb-store" + (i.storage === "memory" ? " sb-warn" : ""), dot, "Dữ liệu lưu:",
+        STORAGE_SHORT[i.storage] || i.storage || "—"));
   }
 
   function switchTab(name) {
@@ -60,8 +68,35 @@
     statusBar();
   }
 
+  /** Ô bị cắt "…" trên 3 bảng (kết quả, ứng viên, master; cả bảng lịch sử chạy): rê chuột hiện TOÀN BỘ nội dung ô.
+   *  Tooltip sẵn có của ô (vd lý do đối chiếu) giữ lại, hiện bên dưới. Ô không bị cắt giữ nguyên như cũ.
+   *  Bảng ảo dùng lại phần tử ô khi cuộn -> tính lại mỗi lần rê chuột. */
+  const TIP_CELLS = ".vt-cell, table.cands td, table.hist-table td";
+  function autoTip(ev) {
+    const c = ev.target && ev.target.closest ? ev.target.closest(TIP_CELLS) : null;
+    if (!c || c.querySelector("input, select, textarea")) return;
+    const full = (c.textContent || "").trim();
+    const cut = c.scrollWidth > c.clientWidth + 1;
+    if (c.title !== (c.dataset.autotip || "")) c.dataset.orig = c.title || "";    // tooltip do bảng tự đặt
+    const orig = c.dataset.orig || "";
+    const want = cut && full ? (orig && orig !== full ? `${full}\n\n${orig}` : full) : orig;
+    if (want) c.title = want; else c.removeAttribute("title");
+    c.dataset.autotip = want;
+  }
+  UI.autoTip = autoTip;
+
   async function boot() {
+    document.addEventListener("mouseover", autoTip, true);
     document.querySelectorAll(".tabs .tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    // biểu tượng cho logo + tab (chỉ trang trí)
+    const disc = document.querySelector(".disc-ico");
+    if (disc && !disc.firstChild) disc.appendChild(D.icon("shield"));
+    const logo = document.querySelector(".brand-logo");
+    if (logo && !logo.firstChild) logo.appendChild(D.icon("excel"));
+    const TAB_ICON = { compare: "scale", master: "database", settings: "gear" };
+    document.querySelectorAll(".tabs .tab").forEach((b) => {
+      if (TAB_ICON[b.dataset.tab] && !b.querySelector("svg")) b.prepend(D.icon(TAB_ICON[b.dataset.tab]));
+    });
     const loading = document.getElementById("loading");
     const setLoading = (t) => { const e = document.getElementById("loading-text"); if (e) e.textContent = t; };
     if (!TX.app || typeof TX.app.init !== "function") {

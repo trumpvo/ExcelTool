@@ -1,8 +1,8 @@
 {
   "_comment": "Thứ tự nạp script. tests/load.cjs và build.mjs đều đọc file này. Thêm file mới thì thêm vào đây.",
   "vendor": [
-    "vendor/decimal.js",
-    "vendor/xlsx.full.min.js",
+    "vendor/decimal.min.js",
+    "vendor/xlsx.mini.min.js",
     "vendor/exceljs.min.js",
     "vendor/jszip.min.js"
   ],

@@ -4,6 +4,8 @@ Chỉ giao diện SÁNG (người dùng chọn): ép palette sáng để macOS D
 """
 from __future__ import annotations
 
+from typing import Dict, List, Optional
+
 from PySide6.QtGui import QColor, QPalette
 
 from src.core.models import ST_ERROR, ST_FOUND, ST_INCOMPLETE, ST_MATCH, ST_NO_MATCH, ST_REVIEW
@@ -48,6 +50,33 @@ def view_status(res) -> str:
         if res.review_decision == "REJECT":
             return ST_NO_MATCH
     return MERGED_INTO.get(res.status, res.status)
+
+
+def khop_code(res) -> Optional[str]:
+    """Mã sản phẩm của dòng Khớp (tự khớp hoặc người dùng xác nhận), None nếu không Khớp."""
+    if view_status(res) != ST_MATCH:
+        return None
+    c = res.chosen_candidate()
+    return c.product_code if c else (res.matched_code or None)
+
+
+def duplicate_matches(results) -> Dict[str, List[int]]:
+    """Mã SP -> [số dòng input], chỉ giữ mã được TỪ 2 dòng Khớp trở lên cùng trỏ tới (người dùng chốt 2026-11-28)."""
+    m: Dict[str, List[int]] = {}
+    for r in results:
+        code = khop_code(r)
+        if code is not None:
+            m.setdefault(code, []).append(r.source_row)
+    return {k: sorted(v) for k, v in m.items() if len(v) > 1}
+
+
+def dup_note(res, dup: Dict[str, List[int]]) -> Optional[str]:
+    """Cảnh báo trùng sản phẩm cho một dòng, None nếu không trùng."""
+    code = khop_code(res)
+    if code is None or code not in dup:
+        return None
+    others = ", ".join(str(x) for x in dup[code] if x != res.source_row)
+    return f"TRÙNG SẢN PHẨM {code}: cũng khớp ở dòng {others} — kiểm tra lại"
 
 
 def vn_status(code: str) -> str:

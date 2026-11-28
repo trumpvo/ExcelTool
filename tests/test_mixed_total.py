@@ -62,14 +62,15 @@ class TestTongVsNongDo:
     def master(self):
         return idx_of(("PH", "Trastuzumab", "600mg/15ml"))
 
-    def test_input_tong_master_nong_do_van_match_kem_canh_bao(self):
+    # Luật 2026-11-28 thay 2026-11-15: khớp nhưng CẦN KIỂM TAY -> CẦN DUYỆT (không tự MATCH), cảnh báo giữ nguyên
+    def test_input_tong_master_nong_do_vao_can_duyet_kem_canh_bao(self):
         r = match_row(P("Trastuzumab", "600mg"), self.master(), 0.97, 0.8)
-        assert r.status == "MATCH"
+        assert r.status == "REVIEW" and r.candidates[0].score == 1.0
         assert any(KIEM_TAY in w for w in r.warnings)
 
-    def test_input_nong_do_master_tong_van_match_kem_canh_bao(self):
+    def test_input_nong_do_master_tong_vao_can_duyet_kem_canh_bao(self):
         r = match_row(P("Trastuzumab", "600mg/15ml"), idx_of(("X", "Trastuzumab", "600mg")), 0.97, 0.8)
-        assert r.status == "MATCH"
+        assert r.status == "REVIEW" and r.candidates[0].product_code == "X"
         assert any(KIEM_TAY in w for w in r.warnings)
 
     def test_tu_so_khac_thi_khong_khop(self):

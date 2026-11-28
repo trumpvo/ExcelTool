@@ -16,11 +16,11 @@
   "use strict";
   const TX = root.TX || (root.TX = {});
   const D = root.Decimal;
-  if (!D) throw new Error("Thiếu decimal.js — phải nạp vendor/decimal.js trước src/core/ns.js");
+  if (!D) throw new Error("Thiếu decimal.js — phải nạp vendor/decimal.min.js trước src/core/ns.js");
   // Python: decimal.getcontext() mặc định prec=28, ROUND_HALF_EVEN.
   // toExpNeg/toExpPos rộng để toString() không chuyển sang dạng mũ.
   TX.Decimal = D.clone({ precision: 28, rounding: D.ROUND_HALF_EVEN, toExpNeg: -40, toExpPos: 40 });
-  TX.VERSION = "0.4.0-web";
+  TX.VERSION = "0.5.0-web";
 
   // ---------------------------------------------------------------------------
   // Lớp ký tự tương đương Python (re với str là Unicode-aware; JS thì KHÔNG, kể cả cờ u).

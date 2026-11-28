@@ -486,12 +486,15 @@
     const t = _ascii_lower(py.strip(text || ""));
     return (v) => _ascii_lower(v === null || v === undefined ? "" : String(v)).includes(t);
   }
-  function searchMaster(ingredientText, strengthText, limit = 3000) {
+  // codeText: tìm thêm theo Mã sản phẩm (chứa chuỗi, cùng cách như 2 ô kia) — người dùng yêu cầu 2026-11-28
+  function searchMaster(ingredientText, strengthText, limit = 3000, codeText = "") {
     if (!S.tables) return [];
-    const okAi = _like_contains(ingredientText), okSt = _like_contains(strengthText);
+    const okAi = _like_contains(ingredientText), okSt = _like_contains(strengthText), okCode = _like_contains(codeText);
     const L = _lookup();
     const hits = [];
-    S.products.forEach((p, i) => { if (okAi(p.ActiveIngredient) && okSt(p.Strength)) hits.push([p, i]); });
+    S.products.forEach((p, i) => {
+      if (okCode(p.ProductCode) && okAi(p.ActiveIngredient) && okSt(p.Strength)) hits.push([p, i]);
+    });
     hits.sort((a, b) => (a[0].SourceRow - b[0].SourceRow) || (a[1] - b[1]));
     return hits.slice(0, limit).map(([p]) => ({
       ProductCode: p.ProductCode, ProductName: p.ProductName, ActiveIngredient: p.ActiveIngredient ?? null,

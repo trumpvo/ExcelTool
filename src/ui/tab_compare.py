@@ -253,8 +253,8 @@ class CompareTab(QWidget):
         right.addWidget(self.lb_cand)
 
         self.cands = QTableWidget(0, 5)
-        self.cands.setHorizontalHeaderLabels(["ProductCode", "ProductName", "ActiveIngredient",
-                                              "Strength", "Ghi chú"])
+        self.cands.setHorizontalHeaderLabels(["Mã Sản Phẩm", "Tên Sản Phẩm", "Tên Hoạt Chất",
+                                              "Nồng độ - Hàm lượng", "Ghi chú"])
         self.cands.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.cands.setSelectionMode(QAbstractItemView.SingleSelection)
         self.cands.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -528,6 +528,9 @@ class CompareTab(QWidget):
         pend = len(dec) - acc - rej - dfr
         txt = (f"Tổng {len(rs)}   |   Cần quyết {len(dec)}: chưa quyết {pend} · "
                f"đã xác nhận {acc} · đã loại {rej} · để sau {dfr}")
+        if self.model.dup:
+            n_rows = sum(len(v) for v in self.model.dup.values())
+            txt += f"   |   ⚠ {len(self.model.dup)} sản phẩm bị khớp trùng ({n_rows} dòng)"
         if self._run_info:
             txt += "   |   " + self._run_info
         self.lb_sum.setText(txt)
@@ -575,8 +578,11 @@ class CompareTab(QWidget):
                       f"<td>{esc(v or '—')}</td></tr>" for k, v in rows)
         # khung chi tiết: dòng "User đã xác nhận" (nếu có) rồi vẫn giữ đủ tóm tắt + cảnh báo để tham khảo
         note = res.confirmed_note()
-        warns = "".join(f"<li>{esc(vn_warning(w))}</li>"
-                        for w in ([note] if note else []) + res.detail_warnings()) or "<li style='color:#6b7280'>không có</li>"
+        # Dòng Khớp: giống cột Cảnh báo trên bảng — chỉ điều cần chú ý; không còn gì thì ẩn cả mục "Cảnh báo"
+        dw = (self.model.warnings_of(res) if view_status(res) == ST_MATCH
+              else ([note] if note else []) + res.detail_warnings())
+        warns = "".join(f"<li>{esc(vn_warning(w))}</li>" for w in dw)
+        warn_html = f"<p style='margin-bottom:2px'><b>Cảnh báo</b></p><ul style='margin-top:0'>{warns}</ul>" if dw else ""
         decided = self.model._rows[row].get("final", "")
         meta = f"tier {p.tier if p else '—'} · điểm {res.score:.2f} · quyết bởi {res.decided_by or '—'}"
         self.info.setHtml(
@@ -585,7 +591,7 @@ class CompareTab(QWidget):
             f"&nbsp;{esc(vn_status(view_status(res)))}&nbsp;</span>"
             f"{'&nbsp; → <b>' + esc(decided) + '</b>' if res.review_decision else ''}</p>"
             f"<table>{trs}</table>"
-            f"<p style='margin-bottom:2px'><b>Cảnh báo</b></p><ul style='margin-top:0'>{warns}</ul>"
+            f"{warn_html}"
             f"<p style='color:#9ca3af;font-size:11px'>{esc(meta)}</p>")
 
         cs = res.candidates if res.status in (ST_MATCH, ST_REVIEW, ST_FOUND) \
@@ -595,21 +601,27 @@ class CompareTab(QWidget):
         self.cands.setRowCount(len(cs))
         pick = res.chosen_candidate()
         sel = 0
+        # Chỉ dòng được quyết định (Cần duyệt — gồm dòng đã xác nhận) mới cho chọn ứng viên.
+        # Dòng tool tự Khớp: khoá bảng ứng viên, tô xanh sản phẩm đã khớp (người dùng chốt 2026-11-28).
+        locked = res.status not in DECIDABLE
+        self.cands.clearSelection()
+        self.cands.setSelectionMode(QAbstractItemView.NoSelection if locked else QAbstractItemView.SingleSelection)
         for i, c in enumerate(cs):
             note = self._cand_note(res, c)
             for j, v in enumerate((c.product_code, c.product_name, c.active_ingredient or "",
                                    c.strength or "", note)):
                 it = QTableWidgetItem(v)
                 it.setToolTip("\n".join(c.reasons) if c.reasons else v)
-                if res.review_decision == "ACCEPT" and c.product_code == res.chosen_code:
-                    # sản phẩm người dùng ĐÃ xác nhận: tô xanh như "Khớp"
+                if (res.review_decision == "ACCEPT" and c.product_code == res.chosen_code) or \
+                        (res.status == ST_MATCH and c.product_code == res.matched_code):
+                    # sản phẩm người dùng ĐÃ xác nhận / tool đã khớp: tô xanh như "Khớp"
                     it.setBackground(QBrush(QColor(STATUS_INFO[ST_MATCH]["cell"])))
                     it.setForeground(QBrush(QColor(STATUS_INFO[ST_MATCH]["fg"])))
                     f = it.font(); f.setBold(True); it.setFont(f)
                 self.cands.setItem(i, j, it)
             if pick is not None and c.product_code == pick.product_code:
                 sel = i
-        if cs:
+        if cs and not locked:
             self.cands.selectRow(sel)
         self._sync_buttons()
 

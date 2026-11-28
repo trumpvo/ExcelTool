@@ -19,7 +19,7 @@ module.exports = function load(opts = {}) {
     if (!fs.existsSync(f)) { missing.push(rel); continue; }
     // Che module/exports/define/require: thư viện UMD (decimal.js, xlsx, exceljs) phải tự gắn vào global
     // như trong trình duyệt, không được nhận ra Node rồi export kiểu CommonJS.
-    // xlsx.full.min.js khai báo `var XLSX` ở cấp cao nhất -> trong hàm bọc nó thành biến cục bộ, nên đẩy ra global.
+    // xlsx.mini.min.js khai báo `var XLSX` ở cấp cao nhất -> trong hàm bọc nó thành biến cục bộ, nên đẩy ra global.
     const wrapped = "(function (module, exports, define, require) {" + fs.readFileSync(f, "utf8") +
       '\n;if (typeof XLSX !== "undefined" && !globalThis.XLSX) globalThis.XLSX = XLSX;\n})';
     vm.runInThisContext(wrapped, { filename: f }).call(globalThis);

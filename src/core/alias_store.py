@@ -10,7 +10,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Iterable, List, Sequence, Set, Tuple
 
-from src.core.matcher import MasterIndex, match_row, salt_alias_candidate
+from src.core.matcher import MasterIndex, mark_duplicate_matches, match_row, salt_alias_candidate
 from src.core.models import MatchResult, ST_FOUND
 from src.core.normalize import norm_key
 
@@ -71,4 +71,5 @@ def rematch(conn: sqlite3.Connection, results: Sequence[MatchResult],
         if r.chosen_code and any(c.product_code == r.chosen_code for c in n.candidates):
             n.chosen_code = r.chosen_code
         out.append(n)
+    mark_duplicate_matches(out)
     return out

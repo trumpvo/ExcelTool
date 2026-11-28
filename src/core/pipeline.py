@@ -17,7 +17,7 @@ from typing import Callable, Dict, List, Optional
 
 from src.core import excel_reader
 from src.core.ai_resolver import AiResolver
-from src.core.matcher import MasterIndex, match_row, score_pair
+from src.core.matcher import MasterIndex, mark_duplicate_matches, match_row, score_pair
 from src.core.models import (
     MatchResult, ParsedRow, ST_MATCH, ST_NO_MATCH, ST_REVIEW, ST_ERROR, ST_FOUND, ST_INCOMPLETE,
     TIER_FREEFORM, to_json,
@@ -107,6 +107,7 @@ def run_compare(conn: sqlite3.Connection, settings: Settings, path: Path,
             out.results = results
             return out
     cb("Đối chiếu", len(parsed), len(parsed))
+    mark_duplicate_matches(results)        # nhiều dòng tự khớp cùng 1 sản phẩm -> Cần duyệt
 
     # ---- 5. AI phán tên ở vùng xám ------------------------------
     if settings.ai_enabled and resolver.available:

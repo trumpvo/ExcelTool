@@ -16,7 +16,8 @@ from src.core.models import (
     MatchResult, ST_ERROR, ST_FOUND, ST_INCOMPLETE, ST_MATCH, ST_NO_MATCH, ST_REVIEW,
 )
 from src.ui.style import (
-    CONFIRMED_BG, REJECTED_BG, STATUS_INFO, STATUS_RANK, qcolor, view_status, vn_final, vn_status, vn_warning,
+    CONFIRMED_BG, REJECTED_BG, STATUS_INFO, STATUS_RANK, dup_note, duplicate_matches, qcolor, view_status, vn_final,
+    vn_status, vn_warning,
 )
 
 # (khoá, tiêu đề, độ rộng). Tier / Điểm / Quyết bởi / ActiveIngredient(master) / Ứng viên
@@ -51,12 +52,14 @@ class ResultTableModel(QAbstractTableModel):
         super().__init__(parent)
         self._results: List[MatchResult] = list(results or [])
         self._rows = [r.to_row() for r in self._results]
+        self.dup = duplicate_matches(self._results)
 
     # --- dữ liệu ------------------------------------------------
     def set_results(self, results: List[MatchResult]) -> None:
         self.beginResetModel()
         self._results = list(results)
         self._rows = [r.to_row() for r in self._results]
+        self.dup = duplicate_matches(self._results)
         self.endResetModel()
 
     def results(self) -> List[MatchResult]:
@@ -72,8 +75,15 @@ class ResultTableModel(QAbstractTableModel):
         # chỉ ACCEPT mới gắn với một sản phẩm cụ thể
         res.chosen_code = chosen_code if decision == "ACCEPT" else None
         self._rows[row] = res.to_row()
-        self.dataChanged.emit(self.index(row, 0), self.index(row, len(COLUMNS) - 1),
+        # trùng sản phẩm giữa các dòng Khớp đổi theo quyết định -> vẽ lại cả bảng (vài trăm dòng, không đáng kể)
+        self.dup = duplicate_matches(self._results)
+        self.dataChanged.emit(self.index(0, 0), self.index(len(self._rows) - 1, len(COLUMNS) - 1),
                               [Qt.DisplayRole, Qt.BackgroundRole, Qt.ForegroundRole, Qt.FontRole])
+
+    def warnings_of(self, res: MatchResult) -> List[str]:
+        """Cột Cảnh báo = cảnh báo trùng sản phẩm (nếu có) + display_warnings()."""
+        d = dup_note(res, self.dup)
+        return ([d] if d else []) + res.display_warnings()
 
     # --- Qt -----------------------------------------------------
     def rowCount(self, parent=QModelIndex()) -> int:
@@ -104,7 +114,7 @@ class ResultTableModel(QAbstractTableModel):
             if key == "review":
                 return REVIEW_LABEL.get(v, v)
             if key == "warnings":
-                return "; ".join(vn_warning(w) for w in self._results[index.row()].display_warnings())
+                return "; ".join(vn_warning(w) for w in self.warnings_of(self._results[index.row()]))
             return v
         if role == Qt.EditRole:
             return row.get(key, "")
@@ -129,7 +139,8 @@ class ResultTableModel(QAbstractTableModel):
                 return QBrush(QColor("#71717a"))
             # dòng Khớp sạch chỉ có phần tóm tắt -> chữ thường; có cảnh báo thật hoặc chưa Khớp -> cam
             res_w = self._results[index.row()]
-            if key == "warnings" and res_w.review_decision != "ACCEPT" and (res_w.warnings or status != ST_MATCH):
+            if key == "warnings" and (dup_note(res_w, self.dup) or (
+                    res_w.review_decision != "ACCEPT" and (res_w.warnings or status != ST_MATCH))):
                 return QBrush(QColor("#9a3412"))
             return None
         if role == Qt.FontRole:
@@ -139,9 +150,9 @@ class ResultTableModel(QAbstractTableModel):
         if role == Qt.ToolTipRole:
             res = self._results[index.row()]
             lines = [f"Dòng {res.source_row} — {vn_status(view_status(res))}"]
-            if res.display_warnings():
+            if self.warnings_of(res):
                 lines.append("Cảnh báo:")
-                lines += [f"  • {vn_warning(w)}" for w in res.display_warnings()]
+                lines += [f"  • {vn_warning(w)}" for w in self.warnings_of(res)]
             return "\n".join(lines)
         if role == Qt.TextAlignmentRole and key == "source_row":
             return int(Qt.AlignRight | Qt.AlignVCenter)

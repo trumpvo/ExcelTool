@@ -11,7 +11,7 @@
 <body>
 <div id="app">
   <header class="topbar">
-    <div class="brand">ToolExcel</div>
+    <div class="brand"><span class="brand-logo"></span>ToolExcel</div>
     <nav class="tabs" role="tablist">
       <button type="button" class="tab active" role="tab" data-tab="compare" aria-selected="true">Đối chiếu</button>
       <button type="button" class="tab" role="tab" data-tab="master" aria-selected="false">Master data</button>
@@ -27,7 +27,10 @@
     <section id="pane-settings" class="pane" role="tabpanel"></section>
     <div id="loading" class="loading"><div class="spinner"></div><div id="loading-text">Đang tải dữ liệu…</div></div>
   </main>
-  <footer id="statusbar">Đang khởi động…</footer>
+  <footer id="footbar">
+    <div id="statusbar">Đang khởi động…</div>
+    <div id="disclaimer"><span class="disc-ico"></span><span class="disc-text"><b>Disclaimer:</b> Tool do Trump viết, chạy hoàn toàn trên máy này, không gởi dữ liệu đi đâu.</span></div>
+  </footer>
 </div>
 <noscript><p style="padding:20px">Trang này cần JavaScript. Hãy mở bằng Microsoft Edge hoặc Google Chrome.</p></noscript>
 <!--@SCRIPTS-->

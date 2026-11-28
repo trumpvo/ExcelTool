@@ -1,7 +1,7 @@
 """Cột Cảnh báo mở đầu bằng tóm tắt theo thứ tự ưu tiên (người dùng chốt 2026-11-22):
 1) HOẠT CHẤT khớp tới đâu  2) HÀM LƯỢNG — chỉ xét khi hoạt chất khớp (hoặc chỉ khác dạng muối)."""
 from src.core.matcher import MasterEntry, MasterIndex, match_row
-from src.core.models import ST_FOUND, ST_MATCH, ST_NO_MATCH
+from src.core.models import ST_FOUND, ST_MATCH, ST_NO_MATCH, ST_REVIEW
 from src.core.normalize import norm_key
 from src.core.parser import parse_row
 
@@ -80,11 +80,11 @@ def test_da_xac_nhan_thi_canh_bao_chi_con_dong_nguoi_dung_xac_nhan():
     assert r.display_warnings()[0] == "Hoạt chất: khớp hoàn toàn"
 
 
-def test_khop_chi_giu_canh_bao_can_kiem_tay():
+def test_can_kiem_tay_vao_can_duyet_va_van_hien_canh_bao():
     r = run([entry("A", "Rifamycin", "600mg")], "Rifamycin", "600mg/15ml")
-    assert r.status == ST_MATCH
-    shown = r.display_warnings()
-    assert len(shown) == 1 and "CẦN KIỂM TAY" in shown[0]
+    assert r.status == ST_REVIEW
+    assert r.match_summary()[1].startswith("Hàm lượng: khớp nhưng CẦN KIỂM TAY")
+    assert any("CẦN KIỂM TAY" in w for w in r.display_warnings())
 
 
 def test_khop_bo_canh_bao_phu():
@@ -93,3 +93,35 @@ def test_khop_bo_canh_bao_phu():
     assert r.status == ST_MATCH and r.warnings == ["PACK_SIZE_EXTRACTED"]
     assert r.display_warnings() == []
     assert "PACK_SIZE_EXTRACTED" in r.detail_warnings()        # khung chi tiết vẫn có
+
+
+def test_canh_bao_trung_san_pham_giua_cac_dong_khop():
+    from src.ui.style import dup_note, duplicate_matches
+    m = [entry("OFLO", "Ofloxacin", "15mg/5ml"), entry("X", "Amlodipin", "5mg"), entry("Y", "Amlodipin", "10mg")]
+    a = run(m, "Ofloxacin", "15mg/5ml"); a.source_row = 12
+    b = run(m, "Ofloxacin", "3mg/ml"); b.source_row = 30
+    c = run(m, "Amlodipin", "20mg"); c.source_row = 40          # Tìm thấy tên, chưa quyết -> không tính
+    assert (a.status, b.status) == (ST_MATCH, ST_MATCH)
+    dup = duplicate_matches([a, b, c])
+    assert dup == {"OFLO": [12, 30]}
+    assert dup_note(a, dup) == "TRÙNG SẢN PHẨM OFLO: cũng khớp ở dòng 30 — kiểm tra lại"
+    assert dup_note(c, dup) is None
+    # người dùng xác nhận c vào sản phẩm X -> chưa trùng; xác nhận thêm 1 dòng nữa vào X -> trùng
+    c.review_decision, c.chosen_code = "ACCEPT", "X"
+    d = run(m, "Amlodipin", "20mg"); d.source_row = 41
+    d.review_decision, d.chosen_code = "ACCEPT", "X"
+    assert duplicate_matches([a, b, c, d]) == {"OFLO": [12, 30], "X": [40, 41]}
+
+
+def test_nhieu_dong_tu_khop_cung_san_pham_vao_can_duyet():
+    from src.core.matcher import mark_duplicate_matches
+    m = [entry("SYM60", "Budesonid, Formoterol", "160mcg; 4,5mcg")]
+    a = run(m, "Budesonid, Formoterol", "160mcg; 4,5mcg"); a.source_row = 76
+    b = run(m, "Budesonid, Formoterol", "160mcg; 4,5mcg"); b.source_row = 77
+    c = run([entry("X", "Atorvastatin", "20mg")], "Atorvastatin", "20mg"); c.source_row = 80
+    assert (a.status, b.status, c.status) == (ST_MATCH, ST_MATCH, ST_MATCH)
+    assert mark_duplicate_matches([a, b, c]) == 2
+    assert (a.status, b.status, c.status) == (ST_REVIEW, ST_REVIEW, ST_MATCH)
+    assert a.matched_code is None and a.chosen_candidate().product_code == "SYM60"
+    assert a.warnings[0] == "TRÙNG SẢN PHẨM SYM60: cũng khớp ở dòng 77 — kiểm tra lại"
+    assert a.display_warnings()[0].startswith("Hoạt chất:") and a.warnings[0] in a.display_warnings()

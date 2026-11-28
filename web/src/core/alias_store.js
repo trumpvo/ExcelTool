@@ -68,6 +68,7 @@
       if (r.chosen_code && n.candidates.some((c) => c.product_code === r.chosen_code)) n.chosen_code = r.chosen_code;
       out.push(n);
     }
+    TX.matcher.mark_duplicate_matches(out);           // alias_store.py: rematch
     return out;
   }
 

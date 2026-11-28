@@ -33,6 +33,20 @@ def check_decide_flow(js, shot=lambda _n: None) -> list:
     import re
     fails = []
     num = lambda t: int(re.findall(r"\d+", t)[-1])
+    # khung chi tiết của dòng Khớp sạch: không có mục "Cảnh báo"
+    k_ok = js("return TX.ui.debug.viewKeys().find(k => { const r = TX.ui.debug.table.results[k];"
+              " return r.status === 'MATCH' && !TX.ui.debug.table.warningsOf(r).length; });")
+    if k_ok is not None:
+        js(f"TX.ui.debug.selectKey({k_ok}); return true;")
+        if "Cảnh báo" in js("return TX.ui.debug.detailText();"):
+            fails.append("dòng Khớp vẫn hiện mục Cảnh báo ở khung chi tiết")
+        # bảng ứng viên của dòng tự Khớp: tô xanh sản phẩm đã khớp, khoá — bấm không đổi được
+        cs0 = js("return TX.ui.debug.candState();")
+        if not cs0["locked"] or cs0["chosen"] < 0:
+            fails.append(f"dòng tự Khớp: bảng ứng viên phải khoá + tô xanh sản phẩm đã khớp ({cs0})")
+        js("TX.ui.debug.selectCand(0); return true;")
+        if js("return TX.ui.debug.candState().sel;") != -1:
+            fails.append("dòng tự Khớp: vẫn chọn được ứng viên")
     js("TX.ui.debug.setAllowed(['REVIEW']); return true;")
     keys = js("return TX.ui.debug.viewKeys();")
     pend = js("return TX.ui.debug.viewKeys().filter(k => !TX.ui.debug.table.results[k].review_decision);")
@@ -41,6 +55,8 @@ def check_decide_flow(js, shot=lambda _n: None) -> list:
     first, second = pend[0], pend[1]
     chips0 = js("return TX.ui.debug.chipTexts();")
     js(f"TX.ui.debug.selectKey({first}); return true;")
+    if js("return TX.ui.debug.candState().locked;"):
+        fails.append("dòng Cần duyệt: bảng ứng viên bị khoá")
     js("TX.ui.debug.decide('ACCEPT'); return true;")
     chips1 = js("return TX.ui.debug.chipTexts();")
     st = js("return TX.ui.debug.state();")
@@ -125,6 +141,41 @@ def check_master_edit(js, shot=lambda _n: None) -> list:
     if js("return TX.ui.debug.editBarShown();"):
         fails.append("Update xong vẫn còn thanh Update")
     return fails
+
+
+TIP_JS = """
+const ov = (c) => c.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+const cut = (c) => c.scrollWidth > c.clientWidth + 1;
+const out = {};
+for (const [name, sel] of Object.entries(SELS)) {
+  const cells = [...document.querySelectorAll(sel)].filter(c => c.offsetParent !== null && (c.textContent || '').trim());
+  let longC = cells.find(cut), forced = null;
+  const shortC = cells.find(c => !cut(c));
+  if (!longC && cells.length > 1) {          // không có ô nào dài: tạm làm dài 1 ô để kiểm, rồi trả lại
+    longC = cells[1]; forced = longC.textContent;
+    longC.textContent = forced + ' ' + 'NỘI DUNG RẤT DÀI '.repeat(30);
+  }
+  const r = {cells: cells.length, forced: forced !== null};
+  if (longC && cut(longC)) { ov(longC); r.long_ok = (longC.title || '').startsWith(longC.textContent.trim()); }
+  else if (longC) r.long_ok = false;
+  if (forced !== null) { longC.textContent = forced; longC.removeAttribute('title'); delete longC.dataset.autotip; }
+  if (shortC) { ov(shortC); r.short_title = shortC.title || ''; r.short_text = shortC.textContent.trim(); }
+  out[name] = r;
+}
+return out;
+"""
+
+
+def check_tooltips(js, sels: dict) -> list:
+    """Ô bị cắt '…' -> tooltip = toàn bộ nội dung ô; ô không cắt -> không thêm tooltip mới."""
+    res = js("const SELS = " + json.dumps(sels) + ";" + TIP_JS)
+    fails = []
+    for name, r in res.items():
+        if "long_ok" in r and not r["long_ok"]:
+            fails.append(f"{name}: ô bị cắt không hiện đủ nội dung khi rê chuột")
+        if r.get("short_title") and r["short_title"] == r.get("short_text") and name == "kết quả":
+            fails.append(f"{name}: ô không bị cắt vẫn có tooltip thừa")
+    return fails, res
 
 
 def _prep_qt_env(scratch: Path) -> None:
@@ -291,6 +342,15 @@ def main() -> int:
             st = js("return TX.ui.debug.state();")
             print(f"chạy: {time.time() - t0:.1f}s · {st['results']} dòng · {st['summary']} · {st['phase']}")
             shot("03_compare_results")
+            # chọn 1 dòng có ứng viên để bảng ứng viên có nội dung, rồi kiểm tooltip ô bị cắt "…"
+            js("const s = TX.ui.debug.state(); const i = s.viewStatuses.findIndex(x => x === 'REVIEW');"
+               " if (i >= 0) TX.ui.debug.select(i); return true;")
+            tf, tr = check_tooltips(js, {"kết quả": ".tab-compare .vt-cell", "ứng viên": "table.cands td"})
+            print("tooltip ô bị cắt:", tr)
+            if tf:
+                ok = False
+                for f in tf:
+                    print("  ✗", f)
             # chọn dòng cần duyệt đầu tiên
             idx = js("const s = TX.ui.debug.state(); return s.viewStatuses.findIndex(x => x === 'REVIEW' || x === 'FOUND_NAME');")
             if idx is not None and idx >= 0:
@@ -395,6 +455,22 @@ def main() -> int:
         js("TX.ui.debug.setSearch('amox', '500'); return true;")
         print("tìm master:", js("return TX.ui.debug.masterState().count;"))
         shot("13_master_search")
+        # tìm theo mã sản phẩm (ô mới) — "chứa chuỗi"
+        mc = js("TX.ui.debug.setSearch('', '', '2120747'); const n = TX.ui.debug.masterState().rows;"
+                " const ok = [...document.querySelectorAll('.tab-master .vt-row')].every(r => r.textContent.includes('2120747'));"
+                " return {n, ok};")
+        print("tìm master theo mã '2120747':", mc)
+        if not mc["n"] or not mc["ok"]:
+            ok = False
+            print("  ✗ tìm theo mã sản phẩm không đúng")
+        shot("13a_master_search_code")
+        js("TX.ui.debug.setSearch('amox', '500', ''); return true;")
+        tf, tr = check_tooltips(js, {"master": ".tab-master .vt-cell"})
+        print("tooltip master:", tr)
+        if tf:
+            ok = False
+            for f in tf:
+                print("  ✗", f)
         fails_m = check_master_edit(js, shot)
         if fails_m:
             ok = False

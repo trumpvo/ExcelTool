@@ -6,7 +6,7 @@ REM Yeu cau: Python 3.9+ (py launcher) va packaging\seed\toolexcel.db (tao bang 
 setlocal enableextensions
 cd /d "%~dp0\.."
 set "VER=%~1"
-if "%VER%"=="" set "VER=0.3.1"
+if "%VER%"=="" set "VER=0.5.0"
 set "TOOLEXCEL_VERSION=%VER%"
 set PYTHONUTF8=1
 

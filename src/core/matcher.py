@@ -267,18 +267,29 @@ def _amount_note(pairs: List[Tuple[Ingredient, Ingredient, Optional[str], bool]]
 
 
 PERCENT_TO_MCG_PER_ML = Decimal(10000)      # 1% (w/v) = 1g/100ml = 10mg/ml = 10000 mcg/ml
+PERCENT_W_W = Decimal(100)                  # 1% (w/w) = 1g/100g -> tỉ lệ 0,01 (cùng thang với mg/g: mcg/mcg)
 
 
-def _conc(i: Ingredient):
+def pack_is_mass(row: ParsedRow) -> bool:
+    """Quy cách đóng gói của dòng tính bằng KHỐI LƯỢNG ('3,5g', 'tuýp 5g') -> '%' của dòng là w/w."""
+    return row.pack_amount is not None and unit_family(row.pack_unit) == "mass"
+
+
+def _conc(i: Ingredient, ww: bool = False):
     """Nồng độ chuẩn hoá để so sánh, hoặc None nếu đây là hàm lượng TỔNG.
 
     - '%' là một nồng độ (w/v): 1% ≡ 10mg/ml, 10% ≡ 100mg/ml.
+    - ww=True: '%' này là KHỐI LƯỢNG/KHỐI LƯỢNG (w/w) — dòng có quy cách tính bằng khối lượng
+      ('0.3%/3,5g' = thuốc mỡ tuýp 3,5g). 1% w/w = 10mg/g -> loại 'mass/mass', KHÔNG bằng mg/ml.
+      (người dùng duyệt 2026-11-28: Ofloxacin 0.3%/3,5g không được khớp OFLOVID 15mg/5ml)
     - '<số><đv>/<số><đv>' quy về đơn vị gốc: 500mg/100ml ≡ 5mg/ml.
     Trả (loại, giá trị); hai nồng độ chỉ bằng nhau khi CÙNG loại và cùng giá trị.
     """
     if i.amount is None:
         return None
     if i.unit == "%":
+        if ww:
+            return ("mass/mass", i.amount / PERCENT_W_W)
         return ("mass/volume", i.amount * PERCENT_TO_MCG_PER_ML)
     if i.per_amount is not None:
         ab, _ = to_base(i.amount, i.unit)
@@ -289,7 +300,7 @@ def _conc(i: Ingredient):
     return None
 
 
-def _quantity_matches(a: Ingredient, b: Ingredient) -> bool:
+def _quantity_matches(a: Ingredient, b: Ingredient, ww: Tuple[bool, bool] = (False, False)) -> bool:
     """So hàm lượng. Hai trục: TỔNG và NỒNG ĐỘ — không trộn lẫn.
 
     R10 — không phán đoán:
@@ -301,8 +312,11 @@ def _quantity_matches(a: Ingredient, b: Ingredient) -> bool:
       NGOẠI LỆ (người dùng duyệt 2026-11-15): '<tổng>/<thể tích>' (mẫu số ≠ 1, đơn vị thể tích)
       với tổng cùng tử số ('600mg/15ml' vs '600mg') -> vẫn khớp nhưng KÈM CẢNH BÁO
       (xem _mixed_total_equal); logic nằm ở score_pair, không ở hàm này.
+      '%' w/w (ww, quy cách tính bằng khối lượng) KHÔNG bằng mg/ml; hai bên cùng ghi '%' thì vẫn so con số.
     """
-    ca, cb = _conc(a), _conc(b)
+    if a.unit == "%" and b.unit == "%":
+        ww = (False, False)            # '1%' vs '1%': cùng cách ghi -> so con số như cũ
+    ca, cb = _conc(a, ww[0]), _conc(b, ww[1])
     if ca is not None and cb is not None:
         return ca == cb
     if ca is None and cb is None:
@@ -310,7 +324,7 @@ def _quantity_matches(a: Ingredient, b: Ingredient) -> bool:
     return False
 
 
-def _mixed_total_equal(a: Ingredient, b: Ingredient) -> bool:
+def _mixed_total_equal(a: Ingredient, b: Ingredient, ww: Tuple[bool, bool] = (False, False)) -> bool:
     """Một bên là '<tổng>/<thể tích đóng gói>' (600mg/15ml), bên kia chỉ là tổng (600mg),
     và TỬ SỐ bằng nhau. Vẫn tính là khớp nhưng PHẢI kèm cảnh báo cho người dùng kiểm tay.
 
@@ -321,7 +335,7 @@ def _mixed_total_equal(a: Ingredient, b: Ingredient) -> bool:
         return (i.per_amount is not None and i.per_amount != 1 and i.unit != "%"
                 and unit_family(i.per_unit) == "volume")
 
-    ca, cb = _conc(a), _conc(b)
+    ca, cb = _conc(a, ww[0]), _conc(b, ww[1])
     if (ca is None) == (cb is None):
         return False
     conc, total = (a, b) if ca is not None else (b, a)
@@ -336,30 +350,30 @@ def _eq_as_ingredient(eq, name: str = "") -> Ingredient:
                       per_amount=eq.per_amount, per_unit=eq.per_unit)
 
 
-def _amount_relation(a: Ingredient, b: Ingredient) -> Optional[str]:
+def _amount_relation(a: Ingredient, b: Ingredient, ww: Tuple[bool, bool] = (False, False)) -> Optional[str]:
     """'primary' = khớp hàm lượng chính (TIÊN QUYẾT) · 'equivalent' = chỉ khớp qua
     mốc quy đổi · None = lệch.
 
     Mốc quy đổi đi qua _quantity_matches nên vẫn tuân R10: mốc '320mg/ml' không
     khớp với tổng '320mg'.
     """
-    if _quantity_matches(a, b):
+    if _quantity_matches(a, b, ww):
         return "primary"
     found = None
     for eq in a.equivalents:
-        if eq.amount is not None and _quantity_matches(_eq_as_ingredient(eq, a.name), b):
+        if eq.amount is not None and _quantity_matches(_eq_as_ingredient(eq, a.name), b, ww):
             if eq.alternative:
                 return "primary"          # cách viết ngang hàng, không phải mốc phụ
             found = "equivalent"
     for eq in b.equivalents:
-        if eq.amount is not None and _quantity_matches(a, _eq_as_ingredient(eq, b.name)):
+        if eq.amount is not None and _quantity_matches(a, _eq_as_ingredient(eq, b.name), ww):
             if eq.alternative:
                 return "primary"
             found = "equivalent"
     return found
 
 
-def _eq_rank(a: Ingredient, b: Ingredient) -> int:
+def _eq_rank(a: Ingredient, b: Ingredient, ww: Tuple[bool, bool] = (False, False)) -> int:
     """ƯU TIÊN 1 — mốc quy đổi: 2 khớp · 1 trung tính (một bên không khai) · 0 xung đột."""
     if not a.equivalents or not b.equivalents:
         return 1
@@ -368,7 +382,7 @@ def _eq_rank(a: Ingredient, b: Ingredient) -> int:
             if ea.amount is None or eb.amount is None:
                 continue
             if _quantity_matches(_eq_as_ingredient(ea, a.name),
-                                 _eq_as_ingredient(eb, b.name)):
+                                 _eq_as_ingredient(eb, b.name), ww):
                 return 2
     return 0
 
@@ -405,6 +419,7 @@ def score_pair(row: ParsedRow, entry: MasterEntry,
     b_sorted = sorted(theirs, key=lambda i: norm_key(i.name))
 
     n = len(a_sorted) or 1
+    ww = (pack_is_mass(row), pack_is_mass(entry.parsed))     # '%' của bên nào là w/w
     name_hits = 0.0
     n_salt_only = 0
     n_primary = n_equiv = n_fail = 0
@@ -425,9 +440,9 @@ def score_pair(row: ParsedRow, entry: MasterEntry,
                 f"{R_NAME_DIFF}: {x.name!r} vs {y.name!r}"
                 + ("  [chỉ khác dạng muối — cân nhắc thêm vào AliasMap]"
                    if salt_alias_candidate(x.name, y.name) else ""))
-        kind = _amount_relation(x, y)
+        kind = _amount_relation(x, y, ww)
         mixed = False
-        if kind is None and _mixed_total_equal(x, y):
+        if kind is None and _mixed_total_equal(x, y, ww):
             kind = "primary"
             mixed = True
             cand.check_notes.append(
@@ -443,14 +458,14 @@ def score_pair(row: ParsedRow, entry: MasterEntry,
                 f"khác ({x.amount_display() or '?'} vs {y.amount_display() or '?'})")
         else:
             n_fail += 1
-            ca, cb = _conc(x), _conc(y)
+            ca, cb = _conc(x, ww[0]), _conc(y, ww[1])
             why = (R_CONC_MISSING if (ca is None) != (cb is None)
                    else R_CONC_DIFF if (ca is not None and cb is not None)
                    else "hàm lượng khác")
             cand.reasons.append(
                 f"{x.name}: {why} "
                 f"({x.amount_display() or '?'} vs {y.amount_display() or '?'})")
-        eq_ranks.append(_eq_rank(x, y))
+        eq_ranks.append(_eq_rank(x, y, ww))
         amounts.append((x, y, kind, mixed))
 
     name_score = name_hits / n
@@ -570,6 +585,31 @@ def _found_summary(near: List[Candidate]) -> str:
     return f"TÌM THẤY TÊN trong master ({len(near)} sản phẩm) nhưng chưa khớp: " + "; ".join(parts) + " — cần đánh giá thêm"
 
 
+def mark_duplicate_matches(results: Sequence[MatchResult]) -> int:
+    """Nhiều dòng TỰ KHỚP cùng một sản phẩm -> cả nhóm chuyển CẦN DUYỆT kèm cảnh báo (người dùng chốt 2026-11-28).
+
+    Ví dụ Symbicort '120 liều' và '60 liều' cùng khớp sản phẩm 60 liều duy nhất trong master.
+    Chạy SAU khi đã đối chiếu xong mọi dòng (luật giữa các dòng, không thuộc match_row). Trả số dòng bị chuyển.
+    """
+    groups: Dict[str, List[MatchResult]] = {}
+    for r in results:
+        if r.status == ST_MATCH and r.matched_code:
+            groups.setdefault(r.matched_code, []).append(r)
+    n = 0
+    for code, rs in groups.items():
+        if len(rs) < 2:
+            continue
+        rows = sorted(r.source_row for r in rs)
+        for r in rs:
+            others = ", ".join(str(x) for x in rows if x != r.source_row)
+            r.status = ST_REVIEW
+            r.matched_code = None
+            r.decided_by = ""
+            r.warnings.insert(0, f"TRÙNG SẢN PHẨM {code}: cũng khớp ở dòng {others} — kiểm tra lại")
+            n += 1
+    return n
+
+
 def match_row(row: ParsedRow, index: MasterIndex,
               th_match: float, th_review: float, top_n: int = 5) -> MatchResult:
     res = MatchResult(row_id=row.row_id, source_row=row.source_row, parsed=row)
@@ -638,7 +678,11 @@ def match_row(row: ParsedRow, index: MasterIndex,
         res.warnings.append("Mốc quy đổi khác input (ưu tiên 1 — chỉ hạ thứ hạng, không loại)")
     if best.pack_rank == 0:
         res.warnings.append("Quy cách đóng gói khác input (ưu tiên 2 — chỉ hạ thứ hạng, không loại)")
-    if best.score >= th_match and not best.needs_review:
+    # Khớp nhưng có cảnh báo LỆCH (tổng vs nồng độ, mốc quy đổi khác, quy cách khác) -> KHÔNG tự kết luận,
+    # đưa vào CẦN DUYỆT để người dùng xác nhận (người dùng chốt 2026-11-28; thay luật 2026-11-15
+    # "vẫn MATCH nhưng gắn cờ" của tổng vs nồng độ).
+    flagged = bool(best.check_notes) or best.eq_rank == 0 or best.pack_rank == 0
+    if best.score >= th_match and not best.needs_review and not flagged:
         res.status = ST_MATCH
         res.matched_code = best.product_code
         joined = " ".join(best.reasons)

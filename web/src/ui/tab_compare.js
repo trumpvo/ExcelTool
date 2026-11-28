@@ -64,12 +64,15 @@
       const last = st.lastInput || {};
       const cm = last.columnMap || {};
 
-      this.edPath = el("input", { type: "text", class: "grow", readonly: "readonly",
+      this.edPath = el("input", { type: "text", class: "grow file-name", readonly: "readonly",
         placeholder: "Chưa chọn file Excel input…" });
-      const btnFile = button("Chọn file…", () => this._pickFile());
+      const btnFile = D.iconButton("folder", "Chọn file…", () => this._pickFile(), "soft");
+      this.btnClearFile = el("button", { type: "button", class: "file-clear", title: "Bỏ chọn file" }, D.icon("x"));
+      this.btnClearFile.addEventListener("click", () => this._clearFile());
+      this.btnClearFile.hidden = true;
 
       this.cbSheet = el("select", { class: "sheet" });
-      this.cbSheet.addEventListener("change", () => this._onSheet(this.cbSheet.value));
+      this.cbSheet.addEventListener("change", () => { this.cbSheet.title = this.cbSheet.value; this._onSheet(this.cbSheet.value); });
       this.spStart = el("input", { type: "number", min: "1", max: "100000", class: "spin",
         title: "Dòng đầu tiên chứa DATA (không phải tiêu đề)" });
       this.spStart.value = String(last.startRow || 2);
@@ -82,33 +85,43 @@
       this.cbStt.title = "Cột STT trong hồ sơ mời thầu — ghi vào cột C của file xuất (để trống nếu không cần)";
       for (const c of [this.cbAi, this.cbSt, this.cbStt]) { c.classList.add("col"); c.addEventListener("change", () => this._preview()); }
 
-      this.btnPv = button("Xem thử ▸", () => this._togglePreview());
-      this.btnPv.classList.add("toggle");
-      this.btnRun = button("▶  Xử lý", () => this._run(), "primary");
-      this.btnCancel = button("Hủy", () => this._cancel());
+      this.btnPv = D.iconButton("chevron", "Xem thử", () => this._togglePreview(), "soft");
+      this.btnPv.classList.add("toggle", "ico-after");
+      this.btnRun = D.iconButton("play", "Xử lý", () => this._run(), "primary");
+      this.btnCancel = D.iconButton("stop", "Hủy", () => this._cancel(), "soft");
       this.btnCancel.disabled = true;
 
-      const lab = (t) => el("span", { class: "muted", text: t });
-      const row1 = el("div", { class: "row" },
-        lab("Sheet"), this.cbSheet, lab("Từ dòng"), this.spStart,
-        lab("Hoạt chất"), this.cbAi, lab("Hàm lượng"), this.cbSt, lab("STT"), this.cbStt, this.btnPv,
-        el("span", { class: "grow" }), this.btnCancel, this.btnRun);
+      // ---- thẻ trái: File input
+      const lab = (t) => el("span", { class: "fld-lbl", text: t });
+      const fileField = el("div", { class: "file-field grow" }, D.icon("excel", "file-ico"), this.edPath, this.btnClearFile);
+      // 1 dòng: [📁 File input] [ô đường dẫn] [Chọn file…] — cùng chiều cao nên thẳng hàng
+      const headL = el("div", { class: "card-head" }, D.icon("folder", "head-ico"), el("span", { text: "File input" }));
+      const left = el("div", { class: "setup-file" },
+        el("div", { class: "setup-file-top" }, headL, fileField, btnFile),
+        el("div", { class: "row setup-fields" },
+          lab("Sheet"), this.cbSheet, lab("Từ dòng"), this.spStart,
+          lab("Hoạt chất"), this.cbAi, lab("Hàm lượng"), this.cbSt, lab("STT"), this.cbStt, this.btnPv));
 
-      // thanh tiến độ TỔNG nằm cùng dòng chọn file (đỡ tốn chiều cao ở màn hình 1366×768)
+      // ---- thẻ phải: Xử lý (tiến độ tổng + nút)
+      this.runIcon = D.icon("refresh", "head-ico");
+      this.runTitle = el("span", { text: "Sẵn sàng xử lý" });
       this.barFill = el("div", { class: "bar-fill" });
       this.barText = el("div", { class: "bar-text", text: "0%" });
       this.bar = el("div", { class: "bar", attrs: { role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100" } },
         this.barFill, this.barText);
-      this.lbPhase = el("div", { class: "phase muted" });
-      this.prog = el("div", { class: "row prog" }, this.bar, this.lbPhase);
-      this.prog.hidden = true;
-      const row0 = el("div", { class: "row" }, el("label", { class: "lbl", text: "File input" }), this.edPath, btnFile, this.prog);
+      this.lbPhase = el("div", { class: "phase", text: "Chọn file, sheet và cột rồi bấm Xử lý" });
+      // 2 dòng: [⟳ tiêu đề | thanh tiến độ] rồi [kết quả | Hủy | Xử lý] — cao bằng thẻ File input
+      this.prog = el("div", { class: "setup-run" },
+        el("div", { class: "run-top" }, el("div", { class: "card-head" }, this.runIcon, this.runTitle), this.bar),
+        el("div", { class: "run-foot" }, this.lbPhase, el("span", { class: "grow" }), this.btnCancel, this.btnRun));
 
       this.lbPreview = el("div", { class: "preview mono muted" });
       this.extra = el("div", { class: "extra" }, this.lbPreview);
       this.lbPreview.hidden = true;
       this.extra.hidden = true;
-      return el("div", { class: "card setup" }, row0, row1, this.extra);
+      return el("div", { class: "setup" },
+        el("div", { class: "setup-cards" }, el("div", { class: "card setup-left" }, left, this.extra),
+          el("div", { class: "card setup-right" }, this.prog)));
     }
 
     _buildFilterBar() {
@@ -139,9 +152,9 @@
 
     _buildDetail() {
       this.info = el("div", { class: "detail-info" });
-      this.lbCand = el("div", { class: "title", text: "Ứng viên trong master" });
+      this.lbCand = el("span", { text: "Ứng viên trong master" });
       this.candBody = el("tbody");
-      const head = el("tr", null, ...["ProductCode", "ProductName", "ActiveIngredient", "Strength", "Ghi chú"]
+      const head = el("tr", null, ...["Mã Sản Phẩm", "Tên Sản Phẩm", "Tên Hoạt Chất", "Nồng độ - Hàm lượng", "Ghi chú"]
         .map((t) => el("th", { text: t })));
       this.candTable = el("table", { class: "cands" }, el("colgroup", null,
         el("col", { style: { width: "112px" } }), el("col", { style: { width: "230px" } }),
@@ -150,7 +163,7 @@
       this.candWrap = el("div", { class: "cands-wrap", tabindex: "0" }, this.candTable);
       this.candWrap.addEventListener("keydown", (ev) => {
         const n = this.cands.length;
-        if (!n) return;
+        if (!n || this.candLocked) return;
         if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
           ev.preventDefault();
           const to = Math.max(0, Math.min(n - 1, (this.candSel < 0 ? -1 : this.candSel) + (ev.key === "ArrowDown" ? 1 : -1)));
@@ -163,14 +176,19 @@
       this.cands = [];
       this.candSel = -1;
 
-      this.btnOk = button("✔  Xác nhận sản phẩm đã chọn", () => this._decide("ACCEPT"), "ok");
-      this.btnNo = button("✖  Loại", () => this._decide("REJECT"), "danger");
-      this.btnLater = button("Để sau", () => this._decide("DEFER"));
-      this.btnClear = button("Bỏ quyết định", () => this._decide(null));
+      this.btnOk = D.iconButton("check", "Xác nhận sản phẩm đã chọn", () => this._decide("ACCEPT"), "ok");
+      this.btnNo = D.iconButton("x", "Loại", () => this._decide("REJECT"), "soft");
+      this.btnNo.classList.add("soft-danger");
+      this.btnLater = D.iconButton("clock", "Để sau", () => this._decide("DEFER"), "soft");
+      this.btnClear = D.iconButton("undo", "Bỏ quyết định", () => this._decide(null), "soft");
       const acts = el("div", { class: "row acts" }, this.btnOk, this.btnNo, this.btnLater,
         el("span", { class: "grow" }), this.btnClear);
-      const right = el("div", { class: "detail-right" }, this.lbCand, this.candWrap, acts);
-      this.detail = el("div", { class: "card detail" }, this.info, right);
+      // 2 thẻ: "Thông báo / Ghi chú" (trái) + "Ứng viên trong master" (phải, bảng ~4 dòng)
+      const left = el("div", { class: "card detail-card detail-left" },
+        el("div", { class: "card-head" }, D.icon("info", "head-ico"), el("span", { text: "Thông báo / Ghi chú" })), this.info);
+      const right = el("div", { class: "card detail-card detail-right" },
+        el("div", { class: "card-head" }, D.icon("users", "head-ico"), this.lbCand), this.candWrap, acts);
+      this.detail = el("div", { class: "detail" }, left, right);
       return this.detail;
     }
 
@@ -178,7 +196,7 @@
       this.lbSum = el("div", { class: "summary muted", text: "Chưa chạy." });
       // Người dùng chốt 2026-11-24: bỏ nút "Duyệt cùng tên" và "Export theo template" khỏi giao diện.
       // Hàm _approveAlias / _export(true) vẫn giữ — xuất theo template sẽ dùng lại khi có template + cấu hình chuẩn.
-      this.btnExp = button("Export Excel", () => this._export(false), "primary");
+      this.btnExp = D.iconButton("download", "Export Excel", () => this._export(false), "primary");
       this.btnExp.disabled = true;
       return el("div", { class: "row bottom" }, this.lbSum, this.btnExp);
     }
@@ -229,12 +247,26 @@
       this.fileName = name || wb.name || "";
       this.edPath.value = this.fileName;
       this.edPath.title = this.fileName;
+      this.btnClearFile.hidden = false;
       const sheets = wb.sheets || [];
       D.setOptions(this.cbSheet, sheets);
       if (sheets.length) {
         this.cbSheet.value = sheets[0];
+        this.cbSheet.title = sheets[0];
         this._onSheet(sheets[0]);
       }
+    }
+
+    /** Nút × trên ô tên file: bỏ file đang chọn (không đụng kết quả đã chạy). */
+    _clearFile() {
+      if (this.running) return;
+      this.wb = null;
+      this.fileName = "";
+      this.edPath.value = "";
+      this.edPath.title = "";
+      this.btnClearFile.hidden = true;
+      D.setOptions(this.cbSheet, []);
+      this._preview();
     }
 
     _onSheet(sheet) {
@@ -255,8 +287,7 @@
 
     _togglePreview() {
       const on = !this.btnPv.classList.contains("on");
-      this.btnPv.classList.toggle("on", on);
-      this.btnPv.textContent = on ? "Xem thử ▾" : "Xem thử ▸";
+      this.btnPv.classList.toggle("on", on);          // mũi tên xoay bằng CSS (.toggle.on)
       this.lbPreview.hidden = !on;
       this._syncExtra();
       if (on) this._preview();
@@ -337,6 +368,7 @@
       this._t0 = now();
       this._setBar(0);
       this.lbPhase.textContent = "Đang khởi động…";
+      this._runState("run");
       this._showProgress(true);
       let out;
       try {
@@ -353,7 +385,14 @@
       this._onDone(out);
     }
 
-    _showProgress(on) { this.prog.hidden = !on; this._syncExtra(); }
+    // Thẻ "Xử lý" luôn hiện; tiêu đề + biểu tượng đổi theo trạng thái.
+    _showProgress(_on) { this._syncExtra(); }
+    _runState(kind) {
+      const T = { run: "Đang xử lý…", ok: "Đã xử lý xong", cancel: "Đã hủy", fail: "Xử lý thất bại" };
+      this.runTitle.textContent = T[kind] || "Sẵn sàng xử lý";
+      this.runIcon.classList.toggle("spin", kind === "run");
+      this.prog.dataset.state = kind || "";
+    }
     _setBar(permille) {
       const p = Math.max(0, Math.min(1000, Math.trunc(permille)));
       this.barFill.style.width = p / 10 + "%";
@@ -391,8 +430,8 @@
       const el_ = now() - this._t0;
       const results = (out && out.results) || [];
       const n = results.length;
-      if (out && out.cancelled) this._finishProgress(`Đã hủy sau ${f1(el_)}s (đã xử lý ${n} dòng)`, false);
-      else this._finishProgress(`✔ Xong · ${n} dòng · ${f1(el_)}s`, true);
+      if (out && out.cancelled) { this._finishProgress(`Đã hủy sau ${f1(el_)}s (đã xử lý ${n} dòng)`, false); this._runState("cancel"); }
+      else { this._finishProgress(`✔ Xong · ${n} dòng · ${f1(el_)}s`, true); this._runState("ok"); }
       const info = [];
       if (out && out.runId !== undefined && out.runId !== null && out.runId !== "") info.push(`RunId ${out.runId}`);
       if (out && out.cancelled) info.unshift("ĐÃ HỦY");
@@ -405,6 +444,7 @@
     }
     _onFail(msg) {
       this._finishProgress("✖ Lỗi — xem thông báo", false);
+      this._runState("fail");
       D.error("Xử lý thất bại", msg);
     }
     _setResults(results) {
@@ -443,6 +483,11 @@
       const pend = dec.length - acc - rej - dfr;
       let txt = `Tổng ${rs.length}   |   Cần quyết ${dec.length}: chưa quyết ${pend} · ` +
         `đã xác nhận ${acc} · đã loại ${rej} · để sau ${dfr}`;
+      const dup = this.table.dup || new Map();
+      if (dup.size) {
+        const rows = [...dup.values()].reduce((a, v) => a + v.length, 0);
+        txt += `   |   ⚠ ${dup.size} sản phẩm bị khớp trùng (${rows} dòng)`;
+      }
       if (this.runInfo) txt += "   |   " + this.runInfo;
       this.lbSum.textContent = txt;
       this.lbSum.title = txt;
@@ -494,18 +539,26 @@
       const warns = el("ul", { class: "warns" });
       // khung chi tiết: dòng "User đã xác nhận" (nếu có) rồi vẫn giữ đủ tóm tắt + cảnh báo để tham khảo
       const note = res.confirmed_note();
-      const dw = [...(note ? [note] : []), ...res.detail_warnings()];
-      if (dw.length) for (const w of dw) warns.appendChild(el("li", { text: S.vn_warning(w) }));
-      else warns.appendChild(el("li", { class: "muted", text: "không có" }));
+      // Dòng Khớp (tự khớp / đã xác nhận): giống cột Cảnh báo trên bảng — không hiện tóm tắt, chỉ điều cần chú ý
+      // (TRÙNG SẢN PHẨM, User đã xác nhận, CẦN KIỂM TAY); không còn gì thì ẩn cả mục "Cảnh báo".
+      const dw = S.view_status(res) === S.ST_MATCH ? this.table.warningsOf(res)
+        : [...(note ? [note] : []), ...res.detail_warnings()];
+      for (const w of dw) warns.appendChild(el("li", { text: S.vn_warning(w) }));
       const meta = `tier ${p ? p.tier : "—"} · điểm ${f2(res.score)} · quyết bởi ${res.decided_by || "—"}`;
-      this.info.append(head, tbl, el("p", { class: "d-sub" }, el("b", { text: "Cảnh báo" })), warns,
-        el("p", { class: "meta", text: meta }));
+      this.info.append(head, tbl);
+      if (dw.length) this.info.append(el("p", { class: "d-sub" }, el("b", { text: "Cảnh báo" })), warns);
+      this.info.append(el("p", { class: "meta", text: meta }));
 
       const cs = [S.ST_MATCH, S.ST_REVIEW, S.ST_FOUND].includes(res.status)
         ? res.candidates : res.candidates.filter((c) => c.score >= 0.3);
       this.lbCand.textContent = cs.length ? `Ứng viên trong master (${cs.length})` : "Không có ứng viên trong master";
       const pick = res.chosen_candidate();
       let sel = 0;
+      // Chỉ dòng được quyết định (Cần duyệt — gồm dòng đã xác nhận) mới cho chọn ứng viên.
+      // Dòng tool tự Khớp: khoá bảng ứng viên, tô xanh sản phẩm đã khớp (người dùng chốt 2026-11-28).
+      const locked = !DECIDABLE.has(res.status);
+      this.candLocked = locked;
+      this.candTable.classList.toggle("locked", locked);
       cs.forEach((c, i) => {
         const note = this._candNote(res, c);
         const vals = [c.product_code, c.product_name, c.active_ingredient || "", c.strength || "", note];
@@ -516,18 +569,25 @@
         if (res.review_decision === "ACCEPT" && c.product_code === res.chosen_code) {
           tr.classList.add("chosen");
           tr.title = "Sản phẩm đã được xác nhận";
+        } else if (res.status === S.ST_MATCH && c.product_code === res.matched_code) {
+          tr.classList.add("chosen");
+          tr.title = "Sản phẩm đã khớp";
         }
-        tr.addEventListener("mousedown", () => this._selectCand(i));
-        tr.addEventListener("dblclick", () => this._decide("ACCEPT"));
+        if (!locked) {
+          tr.addEventListener("mousedown", () => this._selectCand(i));
+          tr.addEventListener("dblclick", () => this._decide("ACCEPT"));
+        }
         this.candBody.appendChild(tr);
         if (pick !== null && c.product_code === pick.product_code) sel = i;
       });
       this.cands = cs;
-      if (cs.length) this._selectCand(sel, true);
+      if (cs.length && !locked) this._selectCand(sel, true);
+      else this.candSel = -1;
       this._syncButtons();
     }
 
     _selectCand(i, noFocus) {
+      if (this.candLocked) return;
       this.candSel = i;
       Array.from(this.candBody.children).forEach((tr, j) => tr.classList.toggle("sel", j === i));
       const tr = this.candBody.children[i];
@@ -724,6 +784,9 @@
         rawStatuses: () => this.table.vt.keys.map((k) => this.table.results[k].status),
         cellText: (src, key) => this.table._display(src, key),
         okHidden: () => this.btnOk.hidden,
+        detailText: () => this.info.textContent,
+        candState: () => ({ locked: !!this.candLocked, sel: this.candSel, n: this.candBody.children.length,
+          chosen: Array.from(this.candBody.children).findIndex((tr) => tr.classList.contains("chosen")) }),
         chosenCandIdx: () => Array.from(this.candBody.children).findIndex((tr) => tr.classList.contains("chosen")),
         candCount: () => this.candBody.children.length,
         selectCand: (i) => this._selectCand(i),

@@ -1,14 +1,17 @@
 # Build ban Windows tren may chu Windows cua GitHub (khong can may Windows rieng).
-# Chay: tab Actions -> "Build Windows" -> Run workflow. Ket qua: muc Artifacts cua lan chay.
+# Chay tay: tab Actions -> "Build Windows" -> Run workflow (ket qua: muc Artifacts).
+# Day tag vX.Y.Z: build ban X.Y.Z va dinh kem vao trang GitHub Release cua tag do.
 name: Build Windows
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Phien ban (vd 0.3.1)"
-        default: "0.3.1"
+        description: "Phien ban (vd 0.5.0)"
+        default: "0.5.0"
   push:
     tags: ["v*"]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -17,10 +20,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"
+      - name: Version
+        shell: bash
+        run: |
+          V="${{ github.event.inputs.version }}"
+          if [ -z "$V" ]; then V="${GITHUB_REF_NAME#v}"; fi
+          echo "VER=$V" >> "$GITHUB_ENV"
       - name: Build
         shell: cmd
-        run: scripts\build_windows.bat ${{ github.event.inputs.version || '0.3.1' }}
+        run: scripts\build_windows.bat %VER%
       - uses: actions/upload-artifact@v4
         with:
           name: ToolExcel-windows-x64
           path: dist/ToolExcel-*-windows-x64.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/ToolExcel-*-windows-x64.zip

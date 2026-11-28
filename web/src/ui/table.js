@@ -55,7 +55,14 @@
       });
       this.body.addEventListener("keydown", (ev) => this._onKey(ev));
       if (typeof ResizeObserver !== "undefined") {
-        new ResizeObserver(() => this.layout()).observe(this.body);
+        // Tính lại bố cục ở khung hình KẾ TIẾP: gọi thẳng trong callback làm Safari báo
+        // "ResizeObserver loop completed with undelivered notifications" (thanh lỗi đỏ "Script error." trên file://).
+        let pending = false;
+        new ResizeObserver(() => {
+          if (pending) return;
+          pending = true;
+          requestAnimationFrame(() => { pending = false; this.layout(); });
+        }).observe(this.body);
       } else {
         window.addEventListener("resize", () => this.layout());
       }
@@ -109,7 +116,11 @@
     layout() {
       const avail = this.body.clientWidth || 0;
       let fixed = this.cols.reduce((s, c) => s + (c.stretch ? 0 : c.width), 0);
-      const stretchMin = this.cols.some((c) => c.stretch) ? (this.o.stretchMin || 140) : 0;
+      // Có thể có NHIỀU cột giãn: phần dư chia theo tỉ lệ độ rộng gốc của chúng.
+      const minEach = this.o.stretchMin || 140;
+      const stretchCols = this.cols.filter((c) => c.stretch);
+      const stretchSum = stretchCols.reduce((s, c) => s + c.width, 0) || 1;
+      const stretchMin = stretchCols.reduce((s, c) => s + Math.min(minEach, c.width), 0);
       let scale = 1;
       // màn hình hẹp (1366): co đều các cột cố định (tối đa còn 72%) để khỏi phải cuộn ngang,
       // trừ khi người dùng đã kéo đổi độ rộng cột.
@@ -118,8 +129,10 @@
       }
       const base = this.cols.map((c) => (c.stretch ? 0 : Math.floor(c.width * scale)));
       fixed = base.reduce((a, b) => a + b, 0);
+      // mỗi cột giãn = tối thiểu + phần chia của chỗ còn dư (tỉ lệ theo độ rộng gốc) -> tổng vừa khít bề ngang
+      const extra = Math.max(0, avail - fixed - stretchMin);
       this.widths = this.cols.map((c, i) => (c.stretch
-        ? Math.max(scale < 1 ? stretchMin : c.width, avail - fixed) : base[i]));
+        ? Math.min(minEach, c.width) + Math.floor(extra * c.width / stretchSum) : base[i]));
       this.total = this.widths.reduce((a, b) => a + b, 0);
       this.tpl = this.widths.map((w) => w + "px").join(" ");
       this.headRow.style.gridTemplateColumns = this.tpl;
@@ -304,15 +317,15 @@
   // không còn ở bảng: chi tiết nằm ở khung bên dưới (Điểm, Tier vẫn có trong file Export).
   const COLUMNS = [
     ["source_row", "Dòng", 54],
-    ["raw_ingredient", "Hoạt chất (file)", 170],
-    ["raw_strength", "Hàm lượng (file)", 120],
+    ["raw_ingredient", "Hoạt chất (file)", 190],
+    ["raw_strength", "Hàm lượng (file)", 130],
     ["parsed", "Sau bóc tách", 170],
     ["status", "Kết quả", 132],
-    ["matched_ingredient", "Hoạt chất (master)", 170],
-    ["matched_strength", "Hàm lượng (master)", 150],
+    ["matched_ingredient", "Hoạt chất (master)", 190],
+    ["matched_strength", "Hàm lượng (master)", 140],
     ["matched_code", "Mã SP", 92],
     ["matched_name", "Tên SP (master)", 170],
-    ["warnings", "Cảnh báo", 240],
+    ["warnings", "Cảnh báo", 170],
     ["review", "Duyệt", 92],
     ["final", "Kết quả cuối", 120],
   ];
@@ -360,7 +373,9 @@
       this.sortAsc = true;
       this.editor = null;
       this.vt = new VTable({
-        columns: COLUMNS.map(([k, t, w]) => ({ title: t, width: w, stretch: k === "warnings",
+        // Hoạt chất + hàm lượng (file & master) được chia phần dư; Cảnh báo giữ hẹp (người dùng chốt 2026-11-28)
+        columns: COLUMNS.map(([k, t, w]) => ({ title: t, width: w,
+          stretch: ["raw_ingredient", "raw_strength", "matched_ingredient", "matched_strength"].includes(k),
           align: k === "source_row" ? "right" : undefined, minWidth: 50 })),
         rowHeight: 26,
         multi: true,
@@ -453,6 +468,8 @@
       return this.hay[r];
     }
     _rebuild() {
+      // trùng sản phẩm giữa các dòng Khớp — tính lại mỗi lần (quyết định của người dùng làm đổi)
+      this.dup = S.duplicate_matches(this.results);
       const keys = [];
       for (let r = 0; r < this.results.length; r++) {
         if (!this.allowed.has(S.view_status(this.results[r]))) continue;
@@ -476,8 +493,13 @@
       if (key === "status") return S.vn_status(S.view_status(this.results[r]));
       if (key === "final") return S.vn_final(v);
       if (key === "review") return Object.prototype.hasOwnProperty.call(REVIEW_LABEL, v) ? REVIEW_LABEL[v] : v;
-      if (key === "warnings") return this.results[r].display_warnings().map(S.vn_warning).join("; ");
+      if (key === "warnings") return this.warningsOf(this.results[r]).map(S.vn_warning).join("; ");
       return v;
+    }
+    /** Cột Cảnh báo = cảnh báo trùng sản phẩm (nếu có) + display_warnings(). */
+    warningsOf(res) {
+      const d = S.dup_note(res, this.dup);
+      return d ? [d, ...res.display_warnings()] : res.display_warnings();
     }
     _renderRow(i, rowEl, cells) {
       const r = this.vt.keyAt(i);
@@ -493,9 +515,9 @@
       rowEl.style.background = bg;
       rowEl.classList.toggle("rejected", final === "ĐÃ LOẠI");
       const tip = [`Dòng ${res.source_row} — ${S.vn_status(S.view_status(res))}`];
-      if (res.display_warnings().length) {
+      if (this.warningsOf(res).length) {
         tip.push("Cảnh báo:");
-        for (const w of res.display_warnings()) tip.push(`  • ${S.vn_warning(w)}`);
+        for (const w of this.warningsOf(res)) tip.push(`  • ${S.vn_warning(w)}`);
       }
       rowEl.title = tip.join("\n");
       for (let c = 0; c < KEYS.length; c++) {
@@ -509,7 +531,7 @@
           ce.style.color = info.fg;
         } else if (final === "ĐÃ LOẠI") {
           ce.style.color = "#71717a";
-        } else if (key === "warnings" && res.review_decision !== "ACCEPT" && (res.warnings.length || S.view_status(res) !== "MATCH")) {   // dòng Khớp sạch: chỉ có tóm tắt -> chữ thường
+        } else if (key === "warnings" && (S.dup_note(res, this.dup) || (res.review_decision !== "ACCEPT" && (res.warnings.length || S.view_status(res) !== "MATCH")))) {   // dòng Khớp sạch: chỉ có tóm tắt -> chữ thường
           ce.classList.add("warn");
         }
         if ((key === "status" || key === "final") && info) ce.classList.add("bold");

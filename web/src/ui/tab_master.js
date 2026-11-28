@@ -41,11 +41,12 @@
       r.append(this.lbStat, this.lbHealth, this.log);
 
       // --- tìm kiếm ------------------------------------------
+      this.edCode = el("input", { type: "search", class: "s-code", placeholder: "🔍  Mã sản phẩm chứa…" });
       this.edAi = el("input", { type: "search", class: "s-ai", placeholder: "🔍  Hoạt chất chứa…" });
       this.edSt = el("input", { type: "search", class: "s-st", placeholder: "🔍  Hàm lượng chứa…  (vd: 500mg, 5%)" });
-      for (const e of [this.edAi, this.edSt]) e.addEventListener("input", () => this._searchSoon());
+      for (const e of [this.edCode, this.edAi, this.edSt]) e.addEventListener("input", () => this._searchSoon());
       this.lbCount = el("span", { class: "muted" });
-      r.appendChild(el("div", { class: "row search" }, this.edAi, this.edSt, this.lbCount));
+      r.appendChild(el("div", { class: "row search" }, this.edCode, this.edAi, this.edSt, this.lbCount));
 
       // --- thanh sửa: chỉ hiện khi có ô đã sửa chưa lưu ------------
       this.lbEdit = el("span", { class: "edit-msg" });
@@ -198,12 +199,12 @@
     }
     search() {
       let rows;
-      try { rows = TX.app.searchMaster(this.edAi.value, this.edSt.value, MAX_ROWS) || []; } catch (e) {
+      try { rows = TX.app.searchMaster(this.edAi.value, this.edSt.value, MAX_ROWS, this.edCode.value) || []; } catch (e) {
         this.lbCount.textContent = "Lỗi: " + D.errText(e);
         return;
       }
       this.rows = rows;
-      const filtered = !!(TX.py.strip(this.edAi.value) || TX.py.strip(this.edSt.value));
+      const filtered = !!(TX.py.strip(this.edCode.value) || TX.py.strip(this.edAi.value) || TX.py.strip(this.edSt.value));
       this.lbCount.textContent = (filtered ? `${rows.length} kết quả` : `${rows.length} sản phẩm`) +
         (rows.length >= MAX_ROWS ? `  (hiển thị tối đa ${MAX_ROWS})` : "");
       this.vt.body.scrollTop = 0;
@@ -316,7 +317,7 @@
       return {
         loadMaster: (name, ab) => this._load(ab, name),
         importMaster: (skipConfirm) => this._import(skipConfirm),
-        setSearch: (ai, st) => { this.edAi.value = ai || ""; this.edSt.value = st || ""; this.search(); },
+        setSearch: (ai, st, code) => { this.edAi.value = ai || ""; this.edSt.value = st || ""; this.edCode.value = code || ""; this.search(); },
         editCell: (i, col, value) => {           // giả lập: bấm đúp ô -> gõ -> Enter
           this.vt.select(i);
           this._openEditor(i, col);

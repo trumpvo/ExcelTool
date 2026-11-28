@@ -274,13 +274,20 @@
   }
 
   const PERCENT_TO_MCG_PER_ML = new Decimal(10000);   // 1% (w/v) = 10mg/ml = 10000 mcg/ml
+  const PERCENT_W_W = new Decimal(100);               // matcher.py: 1% (w/w) = tỉ lệ 0,01 (cùng thang mg/g)
+  const NO_WW = [false, false];
+
+  // matcher.py: pack_is_mass — quy cách tính bằng KHỐI LƯỢNG -> '%' của dòng là w/w
+  function pack_is_mass(row) {
+    return row.pack_amount !== null && N().unit_family(row.pack_unit) === "mass";
+  }
 
   // matcher.py: _conc
   /** Nồng độ chuẩn hoá [loại, giá trị] hoặc null nếu đây là hàm lượng TỔNG. */
-  function _conc(i) {
+  function _conc(i, ww = false) {
     const { to_base, unit_family } = N();
     if (i.amount === null) return null;
-    if (i.unit === "%") return ["mass/volume", i.amount.mul(PERCENT_TO_MCG_PER_ML)];
+    if (i.unit === "%") return ww ? ["mass/mass", i.amount.div(PERCENT_W_W)] : ["mass/volume", i.amount.mul(PERCENT_TO_MCG_PER_ML)];
     if (i.per_amount !== null) {
       const ab = to_base(i.amount, i.unit)[0];
       const pb = to_base(i.per_amount, i.per_unit)[0];
@@ -293,8 +300,9 @@
 
   // matcher.py: _quantity_matches
   /** So hàm lượng. Hai trục: TỔNG và NỒNG ĐỘ — không trộn lẫn. */
-  function _quantity_matches(a, b) {
-    const ca = _conc(a), cb = _conc(b);
+  function _quantity_matches(a, b, ww = NO_WW) {
+    if (a.unit === "%" && b.unit === "%") ww = NO_WW;      // '1%' vs '1%': so con số như cũ
+    const ca = _conc(a, ww[0]), cb = _conc(b, ww[1]);
     if (ca !== null && cb !== null) return _conc_eq(ca, cb);
     if (ca === null && cb === null) return N().amounts_equal(a.amount, a.unit, b.amount, b.unit);
     return false;
@@ -302,11 +310,11 @@
 
   // matcher.py: _mixed_total_equal
   /** '<tổng>/<thể tích đóng gói>' (600mg/15ml) vs tổng (600mg), tử số bằng nhau -> khớp KÈM cảnh báo. */
-  function _mixed_total_equal(a, b) {
+  function _mixed_total_equal(a, b, ww = NO_WW) {
     const { unit_family, amounts_equal } = N();
     const has_pack_den = (i) => (i.per_amount !== null && !i.per_amount.eq(1) && i.unit !== "%"
       && unit_family(i.per_unit) === "volume");
-    const ca = _conc(a), cb = _conc(b);
+    const ca = _conc(a, ww[0]), cb = _conc(b, ww[1]);
     if ((ca === null) === (cb === null)) return false;
     const [conc, total] = ca !== null ? [a, b] : [b, a];
     if (!has_pack_den(conc)) return false;
@@ -323,17 +331,17 @@
 
   // matcher.py: _amount_relation
   /** 'primary' · 'equivalent' · null = lệch. */
-  function _amount_relation(a, b) {
-    if (_quantity_matches(a, b)) return "primary";
+  function _amount_relation(a, b, ww = NO_WW) {
+    if (_quantity_matches(a, b, ww)) return "primary";
     let found = null;
     for (const eq of a.equivalents) {
-      if (eq.amount !== null && _quantity_matches(_eq_as_ingredient(eq, a.name), b)) {
+      if (eq.amount !== null && _quantity_matches(_eq_as_ingredient(eq, a.name), b, ww)) {
         if (eq.alternative) return "primary";      // cách viết ngang hàng, không phải mốc phụ
         found = "equivalent";
       }
     }
     for (const eq of b.equivalents) {
-      if (eq.amount !== null && _quantity_matches(a, _eq_as_ingredient(eq, b.name))) {
+      if (eq.amount !== null && _quantity_matches(a, _eq_as_ingredient(eq, b.name), ww)) {
         if (eq.alternative) return "primary";
         found = "equivalent";
       }
@@ -343,12 +351,12 @@
 
   // matcher.py: _eq_rank
   /** ƯU TIÊN 1 — mốc quy đổi: 2 khớp · 1 trung tính · 0 xung đột. */
-  function _eq_rank(a, b) {
+  function _eq_rank(a, b, ww = NO_WW) {
     if (!a.equivalents.length || !b.equivalents.length) return 1;
     for (const ea of a.equivalents) {
       for (const eb of b.equivalents) {
         if (ea.amount === null || eb.amount === null) continue;
-        if (_quantity_matches(_eq_as_ingredient(ea, a.name), _eq_as_ingredient(eb, b.name))) return 2;
+        if (_quantity_matches(_eq_as_ingredient(ea, a.name), _eq_as_ingredient(eb, b.name), ww)) return 2;
       }
     }
     return 0;
@@ -388,6 +396,7 @@
     const a_sorted = byKey(mine), b_sorted = byKey(theirs);
 
     const n = a_sorted.length || 1;
+    const ww = [pack_is_mass(row), pack_is_mass(entry.parsed)];   // '%' của bên nào là w/w
     let name_hits = 0.0, n_salt_only = 0, n_primary = 0, n_equiv = 0, n_fail = 0;
     const eq_ranks = [], rels = [], amounts = [];
     for (let k = 0; k < Math.min(a_sorted.length, b_sorted.length); k++) {
@@ -406,9 +415,9 @@
           `${R_NAME_DIFF}: ${_py_repr(x.name)} vs ${_py_repr(y.name)}`
           + (salt_alias_candidate(x.name, y.name) ? "  [chỉ khác dạng muối — cân nhắc thêm vào AliasMap]" : ""));
       }
-      let kind = _amount_relation(x, y);
+      let kind = _amount_relation(x, y, ww);
       let mixed = false;
-      if (kind === null && _mixed_total_equal(x, y)) {
+      if (kind === null && _mixed_total_equal(x, y, ww)) {
         kind = "primary";
         mixed = true;
         cand.check_notes.push(
@@ -424,13 +433,13 @@
           + `khác (${x.amount_display() || "?"} vs ${y.amount_display() || "?"})`);
       } else {
         n_fail += 1;
-        const ca = _conc(x), cb = _conc(y);
+        const ca = _conc(x, ww[0]), cb = _conc(y, ww[1]);
         const why = ((ca === null) !== (cb === null) ? R_CONC_MISSING
           : (ca !== null && cb !== null) ? R_CONC_DIFF
             : "hàm lượng khác");
         cand.reasons.push(`${x.name}: ${why} (${x.amount_display() || "?"} vs ${y.amount_display() || "?"})`);
       }
-      eq_ranks.push(_eq_rank(x, y));
+      eq_ranks.push(_eq_rank(x, y, ww));
       amounts.push([x, y, kind, mixed]);
     }
 
@@ -559,6 +568,31 @@
   }
 
   // matcher.py: match_row
+  // matcher.py: mark_duplicate_matches — nhiều dòng TỰ KHỚP cùng 1 sản phẩm -> cả nhóm CẦN DUYỆT
+  function mark_duplicate_matches(results) {
+    const groups = new Map();
+    for (const r of results) {
+      if (r.status === M.ST_MATCH && r.matched_code) {
+        if (!groups.has(r.matched_code)) groups.set(r.matched_code, []);
+        groups.get(r.matched_code).push(r);
+      }
+    }
+    let n = 0;
+    for (const [code, rs] of groups) {
+      if (rs.length < 2) continue;
+      const rows = rs.map((r) => r.source_row).sort((a, b) => a - b);
+      for (const r of rs) {
+        const others = rows.filter((x) => x !== r.source_row).join(", ");
+        r.status = M.ST_REVIEW;
+        r.matched_code = null;
+        r.decided_by = "";
+        r.warnings.unshift(`TRÙNG SẢN PHẨM ${code}: cũng khớp ở dòng ${others} — kiểm tra lại`);
+        n += 1;
+      }
+    }
+    return n;
+  }
+
   function match_row(row, index, th_match, th_review, top_n = 5) {
     const res = new M.MatchResult({ row_id: row.row_id, source_row: row.source_row, parsed: row });
     res.warnings = [...row.warnings];
@@ -623,7 +657,9 @@
     res.warnings.push(...best.check_notes);
     if (best.eq_rank === 0) res.warnings.push("Mốc quy đổi khác input (ưu tiên 1 — chỉ hạ thứ hạng, không loại)");
     if (best.pack_rank === 0) res.warnings.push("Quy cách đóng gói khác input (ưu tiên 2 — chỉ hạ thứ hạng, không loại)");
-    if (best.score >= th_match && !best.needs_review) {
+    // matcher.py: Khớp nhưng có cảnh báo LỆCH -> CẦN DUYỆT (người dùng chốt 2026-11-28)
+    const flagged = best.check_notes.length > 0 || best.eq_rank === 0 || best.pack_rank === 0;
+    if (best.score >= th_match && !best.needs_review && !flagged) {
       res.status = M.ST_MATCH;
       res.matched_code = best.product_code;
       const joined = best.reasons.join(" ");
@@ -642,9 +678,9 @@
     R_COUNT, R_AMOUNT, R_NAME_EXACT, R_NAME_NORM, R_NAME_ALIAS, R_NAME_LATIN, R_NAME_SALT,
     R_CONC_DIFF, R_CONC_MISSING, R_NAME_DIFF, R_NO_PARSE,
     MasterEntry, SpecialEntry, MasterIndex, NAME_SCORE,
-    _name_relation, salt_alias_candidate, PERCENT_TO_MCG_PER_ML, _conc, _quantity_matches,
+    _name_relation, salt_alias_candidate, PERCENT_TO_MCG_PER_ML, PERCENT_W_W, pack_is_mass, _conc, _quantity_matches,
     _mixed_total_equal, _eq_as_ingredient, _amount_relation, _eq_rank, _pack_rank, score_pair,
-    _special_candidates, FOUND_TOP_N, _found_summary, match_row,
+    _special_candidates, FOUND_TOP_N, _found_summary, match_row, mark_duplicate_matches,
     // tiện ích dùng chung với master_normalizer / alias_store
     _py_repr,
     // golden.cjs tìm TX.matcher.from_tables

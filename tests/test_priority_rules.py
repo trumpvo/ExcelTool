@@ -57,9 +57,10 @@ class TestThuTuUuTien:
         for code in ("50ml", "500ml"):
             assert others[code].score == 1.0 and others[code].pack_rank == 0   # hạ hạng, KHÔNG loại
 
-    def test_quy_cach_khong_co_trong_master_van_khop_kem_canh_bao(self):
+    def test_quy_cach_khong_co_trong_master_vao_can_duyet(self):
+        # Luật 2026-11-28: có cảnh báo quy cách khác -> CẦN DUYỆT (trước đây MATCH kèm cảnh báo)
         r = match(MasterIndex(IOPRO), "Iopromide", "623,4mg/ml, 250ml")
-        assert r.status == "MATCH"
+        assert r.status == "REVIEW" and r.candidates[0].score == 1.0
         assert any("Quy cách" in w for w in r.warnings)
 
     def test_uu_tien_1_moc_quy_doi_xep_hang(self):

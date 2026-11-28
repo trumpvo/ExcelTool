@@ -2,6 +2,7 @@
 # Tu chay khi push thay doi trong web/ len nhanh dev hoac main; hoac tab Actions -> "Build HTML" -> Run workflow
 # (nut Run workflow chi hien khi file nay da co tren nhanh main).
 # Ket qua: muc Artifacts cua lan chay -> tai ToolExcel-html (zip) -> giai nen ra ToolExcel.html.
+# Day tag vX.Y.Z: dinh kem ToolExcel-X.Y.Z.html vao trang GitHub Release cua tag do.
 name: Build HTML
 on:
   workflow_dispatch:
@@ -11,6 +12,8 @@ on:
       - "web/**"
       - ".github/workflows/build-html.yml"
     tags: ["v*"]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,3 +29,11 @@ jobs:
           name: ToolExcel-html
           path: web/dist/ToolExcel.html
           if-no-files-found: error
+      - name: Ten file theo phien ban
+        if: startsWith(github.ref, 'refs/tags/')
+        run: cp web/dist/ToolExcel.html "web/dist/ToolExcel-${GITHUB_REF_NAME#v}.html"
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: web/dist/ToolExcel-*.html

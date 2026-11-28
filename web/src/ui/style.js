@@ -51,6 +51,32 @@
     return Object.prototype.hasOwnProperty.call(MERGED_INTO, res.status) ? MERGED_INTO[res.status] : res.status;
   }
 
+  /** Mã sản phẩm của dòng Khớp (tự khớp hoặc người dùng xác nhận), null nếu không Khớp. */
+  function khop_code(res) {
+    if (view_status(res) !== ST_MATCH) return null;
+    const c = res.chosen_candidate();
+    return c ? c.product_code : (res.matched_code || null);
+  }
+  /** style.py: duplicate_matches — mã SP -> [số dòng input] chỉ với mã được >1 dòng Khớp cùng trỏ tới. */
+  function duplicate_matches(results) {
+    const m = new Map();
+    for (const r of results) {
+      const code = khop_code(r);
+      if (code === null) continue;
+      if (!m.has(code)) m.set(code, []);
+      m.get(code).push(r.source_row);
+    }
+    for (const [k, v] of m) { if (v.length < 2) m.delete(k); else v.sort((a, b) => a - b); }
+    return m;
+  }
+  /** style.py: dup_note — cảnh báo trùng sản phẩm cho một dòng (null nếu không trùng). */
+  function dup_note(res, dup) {
+    const code = khop_code(res);
+    if (code === null || !dup || !dup.has(code)) return null;
+    const others = dup.get(code).filter((x) => x !== res.source_row);
+    return `TRÙNG SẢN PHẨM ${code}: cũng khớp ở dòng ${others.join(", ")} — kiểm tra lại`;
+  }
+
   function vn_status(code) {
     const i = Object.prototype.hasOwnProperty.call(STATUS_INFO, code) ? STATUS_INFO[code] : null;
     return i ? `${i.icon} ${i.label}` : (code == null ? "" : String(code));
@@ -89,7 +115,7 @@
   UI.style = {
     ST_MATCH, ST_REVIEW, ST_FOUND, ST_INCOMPLETE, ST_NO_MATCH, ST_ERROR,
     STATUS_ORDER, STATUS_RANK, STATUS_INFO, CONFIRMED_BG, REJECTED_BG,
-    vn_status, vn_final, vn_warning, view_status,
+    vn_status, vn_final, vn_warning, view_status, khop_code, duplicate_matches, dup_note,
   };
   if (M && M.ST_FOUND !== ST_FOUND) console.warn("TX.models và ui/style.js lệch mã trạng thái");
 
@@ -288,7 +314,63 @@
     emit(ev, arg) { for (const fn of _subs[ev] || []) { try { fn(arg); } catch (e) { console.error(e); } } },
   };
 
+  // ---------------------------------------------------------------- biểu tượng (SVG nét, 24×24)
+  const ICONS = {
+    folder: ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
+    x: ["M18 6 6 18", "M6 6l12 12"],
+    refresh: ["M21 12a9 9 0 1 1-2.64-6.36", "M21 4v5h-5"],
+    play: [{ d: "M7 4.8v14.4L19 12z", fill: true }],
+    stop: [{ d: "M7 7h10v10H7z", round: 2 }],
+    chevron: ["M6 9l6 6 6-6"],
+    info: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 16v-5", "M12 8h.01"],
+    users: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+      "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
+    download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M7 10l5 5 5-5", "M12 15V3"],
+    clock: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 6v6l4 2"],
+    undo: ["M3 7v6h6", "M21 17a9 9 0 0 0-15-6.7L3 13"],
+    shield: ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z", "M9 12l2 2 4-4"],
+    check: ["M5 13l4 4L19 7"],
+    scale: ["M12 3v18", "M7 21h10", "M5 7h14", "M5 7l-3 7a3 3 0 0 0 6 0z", "M19 7l-3 7a3 3 0 0 0 6 0z"],
+    database: ["M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z", "M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6",
+      "M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"],
+    gear: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+      "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"],
+  };
+  const SVGNS = "http://www.w3.org/2000/svg";
+  /** icon("folder", "cls") -> <svg>. "excel" = ô vuông xanh lá có chữ X (logo file Excel). */
+  function icon(name, cls) {
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "ico" + (cls ? " " + cls : ""));
+    const add = (tag, attrs) => {
+      const n = document.createElementNS(SVGNS, tag);
+      for (const k of Object.keys(attrs)) n.setAttribute(k, attrs[k]);
+      svg.appendChild(n);
+      return n;
+    };
+    if (name === "excel") {
+      add("rect", { x: "2.5", y: "2.5", width: "19", height: "19", rx: "4", fill: "#1d7a46" });
+      add("path", { d: "M8.5 8l7 8M15.5 8l-7 8", stroke: "#fff", "stroke-width": "2.4", "stroke-linecap": "round", fill: "none" });
+      return svg;
+    }
+    for (const p of ICONS[name] || []) {
+      const o = typeof p === "string" ? { d: p } : p;
+      add("path", { d: o.d, fill: o.fill ? "currentColor" : "none", stroke: o.fill ? "none" : "currentColor",
+        "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" });
+    }
+    return svg;
+  }
+  /** Nút có biểu tượng ở trước chữ; nhãn nằm trong <span class="lbl-t"> để đổi chữ mà giữ biểu tượng. */
+  function iconButton(name, label, onClick, kind, title) {
+    const b = button("", onClick, kind, title);
+    b.classList.add("btn-ico");
+    b.append(icon(name), el("span", { class: "lbl-t", text: label }));
+    return b;
+  }
+
   UI.dom = {
+    icon, iconButton,
     el, clear, button, select, setOptions, dialog, info, warn, error, confirm, busy, toast,
     pickFile, downloadBlob, errText, guard, sleep0, LETTERS, pyRepr, fmtTime,
   };

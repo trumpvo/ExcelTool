@@ -66,6 +66,7 @@
       }
     }
     cb(PHASE_MATCH, parsed.length, parsed.length);
+    TX.matcher.mark_duplicate_matches(results);      // pipeline.py: nhiều dòng tự khớp cùng 1 sản phẩm -> Cần duyệt
     out.results = results;
     return out;
   }

@@ -65,3 +65,19 @@ test("mã trạng thái trùng TX.models", () => {
   assert.strictEqual(S.view_status(r(M.ST_FOUND, "ACCEPT")), M.ST_MATCH);
   assert.strictEqual(S.view_status(r(M.ST_REVIEW, "REJECT")), M.ST_NO_MATCH);
 });
+
+test("cảnh báo trùng sản phẩm giữa các dòng Khớp (như style.py)", () => {
+  const M = TX.models;
+  const cand = (code) => new M.Candidate({ product_code: code, product_name: "SP " + code });
+  const res = (row, status, code, decision = null) => new M.MatchResult({
+    row_id: row, source_row: row, status, candidates: [cand(code)], matched_code: status === "MATCH" ? code : null,
+    review_decision: decision, chosen_code: decision === "ACCEPT" ? code : null });
+  const a = res(12, "MATCH", "OFLO"), b = res(30, "MATCH", "OFLO"), c = res(40, "FOUND_NAME", "X");
+  let dup = S.duplicate_matches([a, b, c]);
+  assert.deepStrictEqual([...dup], [["OFLO", [12, 30]]]);
+  assert.strictEqual(S.dup_note(a, dup), "TRÙNG SẢN PHẨM OFLO: cũng khớp ở dòng 30 — kiểm tra lại");
+  assert.strictEqual(S.dup_note(c, dup), null);
+  const d = res(41, "FOUND_NAME", "X", "ACCEPT"), c2 = res(40, "FOUND_NAME", "X", "ACCEPT");
+  dup = S.duplicate_matches([a, b, c2, d]);
+  assert.deepStrictEqual([...dup], [["OFLO", [12, 30]], ["X", [40, 41]]]);
+});
