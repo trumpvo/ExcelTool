@@ -1,6 +1,6 @@
 {
   "name": "toolexcel-web",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "ToolExcel bản HTML chạy offline (mở bằng Edge/Chrome, không cần cài đặt).",
   "scripts": {

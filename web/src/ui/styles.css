@@ -245,7 +245,8 @@ input.spin { width: 80px; }
 .tab-compare .split-top { min-height: 150px; }      /* bảng kết quả luôn còn ~5 dòng; khung dưới co lại trước */
 .detail-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0;
   border-radius: 12px; border-color: #e3e9f3; box-shadow: 0 1px 3px rgba(15, 23, 42, .06); padding: 10px 14px; }
-.detail-left { flex: 2 1 0; min-width: 280px; }
+/* Thông báo hẹp lại ~200px, nhường cho bảng ứng viên (người dùng chốt 2026-11-28) */
+.detail-left { flex: 1 1 0; min-width: 300px; }
 .detail-left .detail-info { flex: 1; min-width: 0; min-height: 0; }
 .detail-info {
   flex: 2 1 0; min-width: 280px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px;
@@ -257,10 +258,10 @@ input.spin { width: 80px; }
 .detail-info .d-sub { margin: 6px 0 2px; }
 .detail-info ul.warns { margin: 0 0 4px; padding-left: 20px; }
 .detail-info .meta { color: #9ca3af; font-size: 11px; }
-.detail-right { flex: 3 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.detail-right { flex: 2.85 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .cands-wrap { flex: 1; min-height: 40px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
 .cands-wrap:focus { outline: none; border-color: #9cc2ff; }
-table.cands { border-collapse: collapse; table-layout: fixed; width: 100%; min-width: 760px; }
+table.cands { border-collapse: collapse; table-layout: fixed; width: 100%; min-width: 820px; }
 table.cands th {
   position: sticky; top: 0; background: var(--head-bg); color: var(--head-fg); font-weight: 600; text-align: left;
   padding: 4px 8px; border-bottom: 1px solid #d5dae0; border-right: 1px solid #e5e8ec; white-space: nowrap;

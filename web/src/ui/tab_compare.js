@@ -156,9 +156,10 @@
       this.candBody = el("tbody");
       const head = el("tr", null, ...["Mã Sản Phẩm", "Tên Sản Phẩm", "Tên Hoạt Chất", "Nồng độ - Hàm lượng", "Ghi chú"]
         .map((t) => el("th", { text: t })));
-      this.candTable = el("table", { class: "cands" }, el("colgroup", null,
-        el("col", { style: { width: "112px" } }), el("col", { style: { width: "230px" } }),
-        el("col", { style: { width: "210px" } }), el("col", { style: { width: "110px" } }), el("col")),
+      // Mã 105 · Tên SP 200 · Nồng độ 160 (vừa tiêu đề) cố định; Ghi chú + Tên Hoạt Chất tính theo bề ngang
+      // bảng (_sizeCandCols): Ghi chú ~200px ở màn 1366, ~300px ở 1536; Tên Hoạt Chất nhận phần còn lại.
+      this.candCols = [105, 200, 230, 160, 200].map((w) => el("col", { style: { width: w + "px" } }));
+      this.candTable = el("table", { class: "cands" }, el("colgroup", null, ...this.candCols),
       el("thead", null, head), this.candBody);
       this.candWrap = el("div", { class: "cands-wrap", tabindex: "0" }, this.candTable);
       this.candWrap.addEventListener("keydown", (ev) => {
@@ -175,6 +176,14 @@
       });
       this.cands = [];
       this.candSel = -1;
+      if (typeof ResizeObserver !== "undefined") {
+        let pending = false;                       // dời sang khung hình kế tiếp (tránh lỗi ResizeObserver trên Safari)
+        new ResizeObserver(() => {
+          if (pending) return;
+          pending = true;
+          requestAnimationFrame(() => { pending = false; this._sizeCandCols(); });
+        }).observe(this.candWrap);
+      }
 
       this.btnOk = D.iconButton("check", "Xác nhận sản phẩm đã chọn", () => this._decide("ACCEPT"), "ok");
       this.btnNo = D.iconButton("x", "Loại", () => this._decide("REJECT"), "soft");
@@ -586,6 +595,17 @@
       this._syncButtons();
     }
 
+    /** Độ rộng cột Ghi chú / Tên Hoạt Chất theo bề ngang bảng ứng viên (đo: 954px ở 1366, 1065px ở 1536). */
+    _sizeCandCols() {
+      const W = this.candWrap.clientWidth;
+      if (!W) return;
+      const FIXED = 105 + 200 + 160;
+      const note = Math.max(140, Math.min(480, Math.round(200 + 0.9 * (W - 954))));
+      const name = Math.max(180, W - FIXED - note);
+      this.candCols[2].style.width = name + "px";
+      this.candCols[4].style.width = note + "px";
+    }
+
     _selectCand(i, noFocus) {
       if (this.candLocked) return;
       this.candSel = i;
@@ -784,6 +804,8 @@
         rawStatuses: () => this.table.vt.keys.map((k) => this.table.results[k].status),
         cellText: (src, key) => this.table._display(src, key),
         okHidden: () => this.btnOk.hidden,
+        candCols: () => ({ table: this.candTable.clientWidth,
+          cols: Array.from(this.candTable.querySelectorAll("thead th")).map((th) => Math.round(th.getBoundingClientRect().width)) }),
         detailText: () => this.info.textContent,
         candState: () => ({ locked: !!this.candLocked, sel: this.candSel, n: this.candBody.children.length,
           chosen: Array.from(this.candBody.children).findIndex((tr) => tr.classList.contains("chosen")) }),

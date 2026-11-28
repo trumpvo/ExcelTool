@@ -356,6 +356,7 @@ def main() -> int:
             if idx is not None and idx >= 0:
                 js(f"TX.ui.debug.select({idx}); return true;")
                 shot("04_compare_detail")
+                print("cột ứng viên:", js("return TX.ui.debug.candCols();"))
                 cur_before = js("return TX.ui.debug.state().current;")
                 js("TX.ui.debug.decide('ACCEPT'); return true;")
                 st2 = js("return TX.ui.debug.state();")
