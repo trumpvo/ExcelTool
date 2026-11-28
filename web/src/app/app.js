@@ -294,8 +294,10 @@
   // table_model.py: decide
   function decide(result, decision, chosenCode = null) {
     result.review_decision = decision || null;
-    // chỉ ACCEPT mới gắn với một sản phẩm cụ thể
-    result.chosen_code = decision === "ACCEPT" ? (chosenCode ?? null) : null;
+    // chỉ ACCEPT mới gắn với sản phẩm cụ thể; chosenCode là MẢNG khi xác nhận nhiều sản phẩm trùng
+    const codes = decision === "ACCEPT" ? (Array.isArray(chosenCode) ? chosenCode : (chosenCode ? [chosenCode] : [])) : [];
+    result.chosen_code = codes.length ? codes[0] : null;
+    result.chosen_codes = codes.length > 1 ? codes.slice() : [];
     return result;
   }
   const aliasPairsOf = (result) => TX.alias_store.alias_pairs_of(result);
@@ -343,8 +345,12 @@
     return results.filter(_is_khop).slice().sort((a, b) => a.source_row - b.source_row).map((r) => {
       const c = r.chosen_candidate();
       const p = r.parsed;
+      // nhiều sản phẩm trùng (tied_best): ghi tất cả vào CÙNG 1 ô, mỗi sản phẩm 1 dòng (người dùng chốt 2026-11-28)
+      const tied = r.tied_best();
+      const prods = tied.length ? tied : r.chosen_candidates();     // gồm cả khi người dùng xác nhận NHIỀU sản phẩm
       return [p ? p.raw_ingredient : "", p ? p.raw_strength : "", _stt_value(r.input_stt),
-        c ? c.product_code : (r.matched_code || ""), c ? c.product_name : ""];
+        prods.length ? prods.map((x) => x.product_code).join("\n") : (r.matched_code || ""),
+        prods.map((x) => x.product_name).join("\n")];
     });
   }
   /** Xuất theo mẫu cố định (data/export_template.js), CHỈ các dòng Khớp. -> {fileName, how, rows} */

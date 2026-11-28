@@ -145,6 +145,8 @@ class MatchResult:
     review_decision: Optional[str] = None   # ACCEPT | REJECT | DEFER
     # Mã sản phẩm do NGƯỜI DÙNG chọn trong danh sách ứng viên khi xác nhận (None = ứng viên đầu)
     chosen_code: Optional[str] = None
+    # Xác nhận NHIỀU sản phẩm trùng (cùng hoạt chất + hàm lượng) cùng lúc; rỗng = 1 sản phẩm (chosen_code)
+    chosen_codes: List[str] = field(default_factory=list)
 
     def chosen_candidate(self) -> Optional["Candidate"]:
         """Ứng viên đang được xét: người dùng đã chọn, nếu không thì ứng viên xếp đầu."""
@@ -153,6 +155,34 @@ class MatchResult:
                 if c.product_code == self.chosen_code:
                     return c
         return self.candidates[0] if self.candidates else None
+
+    def chosen_candidates(self) -> List["Candidate"]:
+        """Các sản phẩm đang xét: người dùng chọn nhiều (chosen_codes) / chọn 1 / ứng viên đầu."""
+        if self.chosen_codes:
+            by = {c.product_code: c for c in self.candidates}
+            got = [by[k] for k in self.chosen_codes if k in by]
+            if got:
+                return got
+        best = self.chosen_candidate()
+        return [best] if best is not None else []
+
+    def tie_group(self) -> List["Candidate"]:
+        """Các ứng viên HOÀ TUYỆT ĐỐI với ứng viên đầu: cùng mọi tiêu chí xếp hạng VÀ cùng nhận xét hoạt chất /
+        hàm lượng (chỉ khác mã/tên — vd Rivaroxaban 15mg: Xarelto & RIVACRYST). >= 2 mới tính, rỗng nếu không trùng.
+        Ứng viên 'hàm lượng khác' có hàm lượng master khác nhau thì amount_note khác -> không tính là trùng."""
+        if not self.candidates:
+            return []
+        def key(c: "Candidate"):
+            return (c.score, c.needs_review, bool(c.check_notes), c.eq_rank, c.pack_rank, c.name_note, c.amount_note)
+        k0 = key(self.candidates[0])
+        tied = [c for c in self.candidates if key(c) == k0]
+        return tied if len(tied) > 1 else []
+
+    def tied_best(self) -> List["Candidate"]:
+        """Dòng TỰ KHỚP có nhiều sản phẩm trùng (tie_group). Người dùng đã quyết thì không tính."""
+        if self.status != ST_MATCH or self.review_decision:
+            return []
+        return self.tie_group()
 
     def match_summary(self) -> List[str]:
         """'Hoạt chất: …' rồi 'Hàm lượng: …' của ứng viên đang xét — đứng ĐẦU cột Cảnh báo."""
@@ -168,9 +198,9 @@ class MatchResult:
 
     def confirmed_note(self) -> Optional[str]:
         """'User đã xác nhận: {mã}-{tên}' khi người dùng đã Xác nhận một sản phẩm, ngược lại None."""
-        best = self.chosen_candidate()
-        if self.review_decision == "ACCEPT" and best is not None:
-            return f"User đã xác nhận: {best.product_code}-{best.product_name}"
+        chosen = self.chosen_candidates()
+        if self.review_decision == "ACCEPT" and chosen:
+            return "User đã xác nhận: " + "; ".join(f"{c.product_code}-{c.product_name}" for c in chosen)
         return None
 
     def detail_warnings(self) -> List[str]:

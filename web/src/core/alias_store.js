@@ -66,6 +66,8 @@
       const n = TX.matcher.match_row(r.parsed, index, th_match, th_review);
       n.review_decision = r.review_decision;
       if (r.chosen_code && n.candidates.some((c) => c.product_code === r.chosen_code)) n.chosen_code = r.chosen_code;
+      const codes = new Set(n.candidates.map((c) => c.product_code));          // alias_store.py: giữ chọn nhiều
+      if (r.chosen_codes && r.chosen_codes.length && r.chosen_codes.every((k) => codes.has(k))) n.chosen_codes = [...r.chosen_codes];
       out.push(n);
     }
     TX.matcher.mark_duplicate_matches(out);           // alias_store.py: rematch

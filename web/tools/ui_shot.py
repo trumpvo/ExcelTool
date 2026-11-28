@@ -342,6 +342,9 @@ def main() -> int:
             st = js("return TX.ui.debug.state();")
             print(f"chạy: {time.time() - t0:.1f}s · {st['results']} dòng · {st['summary']} · {st['phase']}")
             shot("03_compare_results")
+            stt_chk = js("const t = TX.ui.debug.table; const k = t.vt.keys.slice(0, 5);"
+                         " return {head: t.vt.headRow.children[0].textContent, rows: k.map(i => [t._display(i, 'source_row'), t.results[i].source_row, t.results[i].input_stt])};")
+            print("cột STT:", stt_chk)
             # chọn 1 dòng có ứng viên để bảng ứng viên có nội dung, rồi kiểm tooltip ô bị cắt "…"
             js("const s = TX.ui.debug.state(); const i = s.viewStatuses.findIndex(x => x === 'REVIEW');"
                " if (i >= 0) TX.ui.debug.select(i); return true;")

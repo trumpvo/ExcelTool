@@ -125,3 +125,23 @@ def test_nhieu_dong_tu_khop_cung_san_pham_vao_can_duyet():
     assert a.matched_code is None and a.chosen_candidate().product_code == "SYM60"
     assert a.warnings[0] == "TRÙNG SẢN PHẨM SYM60: cũng khớp ở dòng 77 — kiểm tra lại"
     assert a.display_warnings()[0].startswith("Hoạt chất:") and a.warnings[0] in a.display_warnings()
+
+
+def test_san_pham_trung_cung_hoat_chat_cung_ham_luong():
+    m = [entry("21204908", "Rivaroxaban", "15mg"), entry("21269542", "Rivaroxaban", "15mg"),
+         entry("21199213", "Rivaroxaban", "20mg")]
+    r = run(m, "Rivaroxaban", "15 mg")
+    assert r.status == ST_MATCH and r.matched_code == "21204908"
+    assert [c.product_code for c in r.tied_best()] == ["21204908", "21269542"]
+    r.review_decision, r.chosen_code = "ACCEPT", "21269542"      # người dùng đã chọn -> không còn "trùng"
+    assert r.tied_best() == []
+    one = run([entry("A", "Atorvastatin", "20mg")], "Atorvastatin", "20mg")
+    assert one.tied_best() == []
+
+
+def test_xac_nhan_nhieu_san_pham_trung():
+    m = [entry("21204908", "Rivaroxaban", "15mg"), entry("21269542", "Rivaroxaban", "15mg")]
+    r = run(m, "Rivaroxaban", "15mg")
+    r.review_decision, r.chosen_code, r.chosen_codes = "ACCEPT", "21204908", ["21204908", "21269542"]
+    assert [c.product_code for c in r.chosen_candidates()] == ["21204908", "21269542"]
+    assert r.display_warnings() == ["User đã xác nhận: 21204908-SP 21204908; 21269542-SP 21269542"]

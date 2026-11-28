@@ -70,6 +70,9 @@ def rematch(conn: sqlite3.Connection, results: Sequence[MatchResult],
         n.review_decision = r.review_decision
         if r.chosen_code and any(c.product_code == r.chosen_code for c in n.candidates):
             n.chosen_code = r.chosen_code
+        codes = {c.product_code for c in n.candidates}
+        if r.chosen_codes and all(k in codes for k in r.chosen_codes):
+            n.chosen_codes = list(r.chosen_codes)
         out.append(n)
     mark_duplicate_matches(out)
     return out

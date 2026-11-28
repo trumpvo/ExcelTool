@@ -316,7 +316,7 @@
   // (khoá, tiêu đề, độ rộng). Tier / Điểm / Quyết bởi / ActiveIngredient(master) / Ứng viên
   // không còn ở bảng: chi tiết nằm ở khung bên dưới (Điểm, Tier vẫn có trong file Export).
   const COLUMNS = [
-    ["source_row", "Dòng", 54],
+    ["source_row", "STT", 54],          // hiện STT của file input (cột STT đã chọn); không có thì số dòng Excel
     ["raw_ingredient", "Hoạt chất (file)", 190],
     ["raw_strength", "Hàm lượng (file)", 130],
     ["parsed", "Sau bóc tách", 170],
@@ -330,6 +330,8 @@
     ["final", "Kết quả cuối", 120],
   ];
   const KEYS = COLUMNS.map((c) => c[0]);
+  /** STT lấy từ cột STT của file input (TX.app.runCompare -> result.input_stt); "" nếu không có. */
+  const sttOf = (res) => (res && res.input_stt !== undefined && res.input_stt !== null ? String(res.input_stt).trim() : "");
   const COL = {};
   KEYS.forEach((k, i) => { COL[k] = i; });
   const REVIEW_COL = COL.review;
@@ -357,7 +359,9 @@
   /** Quyết định mặc định = table_model.decide (dùng khi chưa có TX.app). */
   function decideLocal(res, decision, chosenCode) {
     res.review_decision = decision || null;
-    res.chosen_code = decision === "ACCEPT" ? (chosenCode || null) : null;
+    const codes = decision === "ACCEPT" ? (Array.isArray(chosenCode) ? chosenCode : (chosenCode ? [chosenCode] : [])) : [];
+    res.chosen_code = codes.length ? codes[0] : null;
+    res.chosen_codes = codes.length > 1 ? codes.slice() : [];
   }
 
   class ResultTable {
@@ -454,7 +458,10 @@
         const rank = Object.prototype.hasOwnProperty.call(S.STATUS_RANK, vs) ? S.STATUS_RANK[vs] : 99;
         return [rank, res.source_row];
       }
-      if (key === "source_row") return [res.source_row, 0];
+      if (key === "source_row") {        // STT: sắp theo SỐ (1, 2, 10); dòng không có STT xếp sau, theo số dòng Excel
+        const n = Number(sttOf(res));
+        return Number.isFinite(n) && sttOf(res) !== "" ? [0, n, res.source_row] : [1, 0, res.source_row];
+      }
       const v = this.rows[r][key];
       return [(v === null || v === undefined ? "None" : String(v)).toLowerCase(), res.source_row];
     }
@@ -462,7 +469,7 @@
       if (this.hay[r] === null) {
         const row = this.rows[r];
         const parts = Object.keys(row).map((k) => pyStr(k, row[k]));
-        this.hay[r] = (parts.join(" ") + " " + S.vn_status(S.view_status(this.results[r])) + " " +
+        this.hay[r] = (parts.join(" ") + " " + sttOf(this.results[r]) + " " + S.vn_status(S.view_status(this.results[r])) + " " +
           S.vn_final(row.final || "")).toLowerCase();
       }
       return this.hay[r];
@@ -491,6 +498,7 @@
       let v = row[key];
       v = v === null || v === undefined ? "" : String(v);
       if (key === "status") return S.vn_status(S.view_status(this.results[r]));
+      if (key === "source_row") { const s = sttOf(this.results[r]); return s !== "" ? s : v; }
       if (key === "final") return S.vn_final(v);
       if (key === "review") return Object.prototype.hasOwnProperty.call(REVIEW_LABEL, v) ? REVIEW_LABEL[v] : v;
       if (key === "warnings") return this.warningsOf(this.results[r]).map(S.vn_warning).join("; ");
@@ -565,7 +573,7 @@
         const v = String(sel.value || "").trim().toUpperCase();
         if (!REVIEW_CHOICES.includes(v)) return;
         // chọn từ ô bảng: giữ sản phẩm người dùng đã chọn ở khung chi tiết (nếu có)
-        this.decide(src, v, res.chosen_code);
+        this.decide(src, v, res.chosen_codes && res.chosen_codes.length ? res.chosen_codes : res.chosen_code);
         this.vt.focus();
       };
       sel.addEventListener("change", () => commit(true));
@@ -583,6 +591,6 @@
   }
 
   UI.table = {
-    VTable, ResultTable, COLUMNS, KEYS, COL, REVIEW_COL, STATUS_COL, REVIEW_CHOICES, REVIEW_LABEL, cmpTuple,
+    VTable, ResultTable, COLUMNS, KEYS, COL, REVIEW_COL, STATUS_COL, REVIEW_CHOICES, REVIEW_LABEL, cmpTuple, sttOf,
   };
 })(globalThis.TX);

@@ -118,6 +118,7 @@
       this.warnings = o.warnings ?? [];
       this.review_decision = nz(o.review_decision);
       this.chosen_code = nz(o.chosen_code);
+      this.chosen_codes = o.chosen_codes ?? [];      // models.py: xác nhận NHIỀU sản phẩm trùng cùng lúc
     }
 
     chosen_candidate() {
@@ -125,6 +126,33 @@
         for (const c of this.candidates) if (c.product_code === this.chosen_code) return c;
       }
       return this.candidates.length ? this.candidates[0] : null;
+    }
+
+    // models.py: chosen_candidates
+    chosen_candidates() {
+      if (this.chosen_codes.length) {
+        const by = new Map(this.candidates.map((c) => [c.product_code, c]));
+        const got = this.chosen_codes.filter((k) => by.has(k)).map((k) => by.get(k));
+        if (got.length) return got;
+      }
+      const best = this.chosen_candidate();
+      return best !== null ? [best] : [];
+    }
+
+    // models.py: tie_group — ứng viên hoà tuyệt đối với ứng viên đầu (cùng xếp hạng + cùng nhận xét HC/HL)
+    tie_group() {
+      if (!this.candidates.length) return [];
+      const key = (c) => JSON.stringify([c.score, c.needs_review, c.check_notes.length > 0, c.eq_rank, c.pack_rank,
+        c.name_note, c.amount_note]);
+      const k0 = key(this.candidates[0]);
+      const tied = this.candidates.filter((c) => key(c) === k0);
+      return tied.length > 1 ? tied : [];
+    }
+
+    // models.py: tied_best — dòng TỰ KHỚP có nhiều sản phẩm trùng; người dùng đã quyết thì không tính
+    tied_best() {
+      if (this.status !== ST_MATCH || this.review_decision) return [];
+      return this.tie_group();
     }
 
     // models.py: match_summary
@@ -141,8 +169,10 @@
 
     // models.py: confirmed_note
     confirmed_note() {
-      const best = this.chosen_candidate();
-      if (this.review_decision === "ACCEPT" && best !== null) return `User đã xác nhận: ${best.product_code}-${best.product_name}`;
+      const chosen = this.chosen_candidates();
+      if (this.review_decision === "ACCEPT" && chosen.length) {
+        return "User đã xác nhận: " + chosen.map((c) => `${c.product_code}-${c.product_name}`).join("; ");
+      }
       return null;
     }
 

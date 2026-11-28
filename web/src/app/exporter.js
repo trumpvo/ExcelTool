@@ -261,12 +261,18 @@
     ws._rows.length = 1;
     rows.forEach((vals, i) => {
       const row = ws.getRow(2 + i);
+      let multi = false;
       for (let c = 0; c < MATCH_TEMPLATE_COLS; c++) {
         const cell = row.getCell(c + 1);
         cell.value = _cellv(vals[c]);
         cell.style = _clone(styles[c]);
+        if (typeof vals[c] === "string" && vals[c].includes("\n")) {
+          // nhiều sản phẩm trong 1 ô: bật xuống dòng; Excel tự tăng chiều cao dòng
+          cell.alignment = Object.assign({}, cell.alignment || {}, { wrapText: true, vertical: "top" });
+          multi = true;
+        }
       }
-      if (height) row.height = height;
+      if (height && !multi) row.height = height;
     });
     return _to_arraybuffer(await wb.xlsx.writeBuffer());
   }

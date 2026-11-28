@@ -584,7 +584,6 @@ class CompareTab(QWidget):
         warns = "".join(f"<li>{esc(vn_warning(w))}</li>" for w in dw)
         warn_html = f"<p style='margin-bottom:2px'><b>Cảnh báo</b></p><ul style='margin-top:0'>{warns}</ul>" if dw else ""
         decided = self.model._rows[row].get("final", "")
-        meta = f"tier {p.tier if p else '—'} · điểm {res.score:.2f} · quyết bởi {res.decided_by or '—'}"
         self.info.setHtml(
             f"<p><b>Dòng {res.source_row}</b> &nbsp; "
             f"<span style='background-color:{info.get('cell', '#eee')};color:{info.get('fg', '#000')}'>"
@@ -592,7 +591,7 @@ class CompareTab(QWidget):
             f"{'&nbsp; → <b>' + esc(decided) + '</b>' if res.review_decision else ''}</p>"
             f"<table>{trs}</table>"
             f"{warn_html}"
-            f"<p style='color:#9ca3af;font-size:11px'>{esc(meta)}</p>")
+            "")
 
         cs = res.candidates if res.status in (ST_MATCH, ST_REVIEW, ST_FOUND) \
             else [c for c in res.candidates if c.score >= 0.3]

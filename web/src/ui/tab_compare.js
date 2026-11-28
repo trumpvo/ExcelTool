@@ -168,7 +168,10 @@
         if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
           ev.preventDefault();
           const to = Math.max(0, Math.min(n - 1, (this.candSel < 0 ? -1 : this.candSel) + (ev.key === "ArrowDown" ? 1 : -1)));
-          this._selectCand(to);
+          this._selectCand(to, false, true);
+        } else if (ev.key === " " && this.candMulti && this.candSel >= 0) {
+          ev.preventDefault();
+          this._selectCand(this.candSel);
         } else if (ev.key === "Enter") {
           ev.preventDefault();
           this._decide("ACCEPT");
@@ -193,11 +196,19 @@
       const acts = el("div", { class: "row acts" }, this.btnOk, this.btnNo, this.btnLater,
         el("span", { class: "grow" }), this.btnClear);
       // 2 thẻ: "Thông báo / Ghi chú" (trái) + "Ứng viên trong master" (phải, bảng ~4 dòng)
-      const left = el("div", { class: "card detail-card detail-left" },
+      const left = this.detailLeft = el("div", { class: "card detail-card detail-left" },
         el("div", { class: "card-head" }, D.icon("info", "head-ico"), el("span", { text: "Thông báo / Ghi chú" })), this.info);
-      const right = el("div", { class: "card detail-card detail-right" },
+      const right = this.detailRight = el("div", { class: "card detail-card detail-right" },
         el("div", { class: "card-head" }, D.icon("users", "head-ico"), this.lbCand), this.candWrap, acts);
       this.detail = el("div", { class: "detail" }, left, right);
+      if (typeof ResizeObserver !== "undefined") {
+        let pending = false;                       // khung hình kế tiếp (tránh lỗi ResizeObserver trên Safari)
+        new ResizeObserver(() => {
+          if (pending) return;
+          pending = true;
+          requestAnimationFrame(() => { pending = false; this._sizeDetail(); });
+        }).observe(this.detail);
+      }
       return this.detail;
     }
 
@@ -537,7 +548,10 @@
       const p = res.parsed;
       const trow = this.table.rowAt(row);
       const decided = trow.final || "";
-      const head = el("p", { class: "d-head" }, el("b", { text: `Dòng ${res.source_row}` }), " ",
+      // cùng cách đánh số với cột STT của bảng kết quả; không có STT thì số dòng Excel
+      const stt = UI.table.sttOf(res);
+      const head = el("p", { class: "d-head" }, el("b", { text: stt ? `STT ${stt}` : `Dòng ${res.source_row}`,
+        title: `Dòng ${res.source_row} trong file Excel` }), " ",
         el("span", { class: "badge", text: S.vn_status(S.view_status(res)),
           style: { background: info.cell || "#eee", color: info.fg || "#000" } }));
       if (res.review_decision) head.append(" → ", el("b", { text: decided }));
@@ -545,6 +559,12 @@
         ["Sau bóc tách", trow.parsed || ""]];
       const tbl = el("table", { class: "kv" }, el("tbody", null, ...kv.map(([k, v]) =>
         el("tr", null, el("td", { class: "k", text: k }), el("td", { text: v || "—" })))));
+      // nhiều sản phẩm trùng (cùng hoạt chất + hàm lượng, chỉ khác tên): dòng Note nền vàng dưới "Sau bóc tách"
+      const tied = res.tied_best();
+      // Note: có N sản phẩm trùng — rồi mỗi sản phẩm 1 dòng "Mã - Tên"
+      const tiedNote = tied.length ? el("div", { class: "tie-note" },
+        el("div", { text: `Note: có ${tied.length} sản phẩm trùng` }),
+        ...tied.map((c) => el("div", { class: "tie-item", text: `${c.product_code} - ${c.product_name}` }))) : null;
       const warns = el("ul", { class: "warns" });
       // khung chi tiết: dòng "User đã xác nhận" (nếu có) rồi vẫn giữ đủ tóm tắt + cảnh báo để tham khảo
       const note = res.confirmed_note();
@@ -553,10 +573,10 @@
       const dw = S.view_status(res) === S.ST_MATCH ? this.table.warningsOf(res)
         : [...(note ? [note] : []), ...res.detail_warnings()];
       for (const w of dw) warns.appendChild(el("li", { text: S.vn_warning(w) }));
-      const meta = `tier ${p ? p.tier : "—"} · điểm ${f2(res.score)} · quyết bởi ${res.decided_by || "—"}`;
       this.info.append(head, tbl);
+      if (tiedNote) this.info.append(tiedNote);
       if (dw.length) this.info.append(el("p", { class: "d-sub" }, el("b", { text: "Cảnh báo" })), warns);
-      this.info.append(el("p", { class: "meta", text: meta }));
+      // (bỏ dòng "tier · điểm · quyết bởi" — người dùng yêu cầu 2026-11-28)
 
       const cs = [S.ST_MATCH, S.ST_REVIEW, S.ST_FOUND].includes(res.status)
         ? res.candidates : res.candidates.filter((c) => c.score >= 0.3);
@@ -568,6 +588,12 @@
       const locked = !DECIDABLE.has(res.status);
       this.candLocked = locked;
       this.candTable.classList.toggle("locked", locked);
+      // Chọn NHIỀU khi có >= 2 ứng viên đạt điểm 1.00 (người dùng chốt 2026-11-28); còn lại chọn 1.
+      const isFull = (c) => c.score >= 1.0;
+      this.candMulti = !locked && cs.filter(isFull).length >= 2;
+      this.candTable.classList.toggle("multi", this.candMulti);
+      this.candSelSet = new Set();
+      const chosenSet = new Set(res.review_decision === "ACCEPT" ? res.chosen_candidates().map((c) => c.product_code) : []);
       cs.forEach((c, i) => {
         const note = this._candNote(res, c);
         const vals = [c.product_code, c.product_name, c.active_ingredient || "", c.strength || "", note];
@@ -575,12 +601,14 @@
           text: v === null || v === undefined ? "" : String(v),
           title: c.reasons && c.reasons.length ? c.reasons.join("\n") : (v === null || v === undefined ? "" : String(v)) })));
         // sản phẩm người dùng ĐÃ xác nhận: tô xanh như "Khớp" để phân biệt với ứng viên khác
-        if (res.review_decision === "ACCEPT" && c.product_code === res.chosen_code) {
+        if (this.candMulti && isFull(c)) tr.classList.add("full");
+        if (chosenSet.has(c.product_code)) {
           tr.classList.add("chosen");
           tr.title = "Sản phẩm đã được xác nhận";
-        } else if (res.status === S.ST_MATCH && c.product_code === res.matched_code) {
-          tr.classList.add("chosen");
-          tr.title = "Sản phẩm đã khớp";
+        } else if (res.status === S.ST_MATCH && (c.product_code === res.matched_code
+            || tied.some((t) => t.product_code === c.product_code))) {
+          tr.classList.add("chosen");          // sản phẩm đã khớp + các sản phẩm trùng đều tô xanh
+          tr.title = tied.length ? "Sản phẩm khớp (trùng hoạt chất + hàm lượng)" : "Sản phẩm đã khớp";
         }
         if (!locked) {
           tr.addEventListener("mousedown", () => this._selectCand(i));
@@ -590,26 +618,56 @@
         if (pick !== null && c.product_code === pick.product_code) sel = i;
       });
       this.cands = cs;
-      if (cs.length && !locked) this._selectCand(sel, true);
-      else this.candSel = -1;
+      if (cs.length && !locked) {
+        // chọn sẵn: các sản phẩm đã xác nhận (có thể nhiều), không thì ứng viên đầu
+        const pre = cs.map((c, i) => (chosenSet.has(c.product_code) ? i : -1)).filter((i) => i >= 0);
+        this._selectCand(pre.length ? pre[0] : sel, true, true);
+        if (this.candMulti) for (const i of pre.slice(1)) this._selectCand(i, true);
+      } else this.candSel = -1;
       this._syncButtons();
     }
 
-    /** Độ rộng cột Ghi chú / Tên Hoạt Chất theo bề ngang bảng ứng viên (đo: 954px ở 1366, 1065px ở 1536). */
-    _sizeCandCols() {
-      const W = this.candWrap.clientWidth;
-      if (!W) return;
-      const FIXED = 105 + 200 + 160;
-      const note = Math.max(140, Math.min(480, Math.round(200 + 0.9 * (W - 954))));
-      const name = Math.max(180, W - FIXED - note);
-      this.candCols[2].style.width = name + "px";
-      this.candCols[4].style.width = note + "px";
+    /** Chia khung dưới (người dùng chốt 2026-11-28): bảng ứng viên giữ các cột như cũ nhưng Ghi chú cố định
+     *  200px; phần bề ngang Ghi chú bớt đi chuyển sang thẻ "Thông báo / Ghi chú".
+     *  Cũ: thẻ ứng viên = 2.85/3.85 bề ngang; bảng rộng W thì Ghi chú = 200 + 0.9·(W − 954). */
+    _sizeDetail() {
+      const T = this.detail.clientWidth - 10;                 // trừ khoảng cách giữa 2 thẻ
+      if (T <= 0) return;
+      const PAD = this.detailRight.offsetWidth - this.candWrap.clientWidth || 30;   // lề + viền trong thẻ
+      const rightOld = T * 2.85 / 3.85;
+      const wOld = rightOld - PAD;
+      const noteOld = Math.max(140, Math.min(480, 200 + 0.9 * (wOld - 954)));   // Ghi chú theo cách tính cũ
+      const right = Math.round(rightOld - Math.max(0, noteOld - 200));          // chỉ bớt đúng phần Ghi chú giảm
+      const left = Math.max(300, T - right);
+      this.detailLeft.style.flex = `0 0 ${left}px`;
+      this.detailRight.style.flex = `1 1 ${T - left}px`;
     }
 
-    _selectCand(i, noFocus) {
+    /** Cột bảng ứng viên: Mã 105 · Tên SP 200 · Nồng độ 160 · Ghi chú 200 cố định; Tên Hoạt Chất nhận phần còn lại. */
+    _sizeCandCols() {
+      // clientWidth đã trừ thanh cuộn dọc; chừa thêm 4px cho viền ô (border-collapse) để không sinh thanh cuộn ngang
+      const W = this.candWrap.clientWidth - 4;
+      if (W <= 0) return;
+      const FIXED = 105 + 200 + 160 + 200;
+      this.candCols[2].style.width = Math.max(180, W - FIXED) + "px";
+      this.candCols[4].style.width = "200px";
+    }
+
+    _selectCand(i, noFocus, single) {
       if (this.candLocked) return;
+      const c = this.cands[i];
+      if (!c) return;
+      const full = this.candMulti && c.score >= 1.0;
+      if (!full || single) {
+        this.candSelSet = new Set([i]);                     // chọn 1
+      } else {
+        // chế độ nhiều: bật/tắt dòng 1.00; bỏ các dòng không phải 1.00 đang chọn; luôn còn ít nhất 1 dòng
+        for (const j of Array.from(this.candSelSet)) if (!(this.cands[j] && this.cands[j].score >= 1.0)) this.candSelSet.delete(j);
+        if (this.candSelSet.has(i) && this.candSelSet.size > 1) this.candSelSet.delete(i);
+        else this.candSelSet.add(i);
+      }
       this.candSel = i;
-      Array.from(this.candBody.children).forEach((tr, j) => tr.classList.toggle("sel", j === i));
+      Array.from(this.candBody.children).forEach((tr, j) => tr.classList.toggle("sel", this.candSelSet.has(j)));
       const tr = this.candBody.children[i];
       if (tr) {
         const wrap = this.candWrap, top = tr.offsetTop, h = tr.offsetHeight, headH = this.candTable.tHead.offsetHeight;
@@ -620,17 +678,26 @@
       this._syncButtons();
     }
     _selectedCode() {
-      const c = this.cands[this.candSel];
-      return c ? c.product_code : null;
+      const codes = this._selectedCodes();
+      return codes.length ? codes[0] : null;
+    }
+    /** Các mã đang chọn, theo thứ tự trong bảng ứng viên. */
+    _selectedCodes() {
+      const set = this.candSelSet || new Set();
+      return this.cands.map((c, i) => (set.has(i) ? c.product_code : null)).filter((x) => x !== null);
     }
 
     _syncButtons() {
       const row = this._currentSourceRow();
       const res = row !== null ? this.table.resultAt(row) : null;
       const can = !!res && DECIDABLE.has(res.status) && res.candidates.length > 0;
-      this.btnOk.disabled = !(can && this._selectedCode() !== null);
-      // đang chọn đúng sản phẩm đã xác nhận -> ẩn nút; chọn ứng viên khác -> hiện để đổi sản phẩm
-      this.btnOk.hidden = !!res && res.review_decision === "ACCEPT" && this._selectedCode() === res.chosen_code;
+      const codes = this._selectedCodes();
+      this.btnOk.disabled = !(can && codes.length > 0);
+      const lbl = this.btnOk.querySelector(".lbl-t");
+      if (lbl) lbl.textContent = codes.length > 1 ? `Xác nhận ${codes.length} sản phẩm đã chọn` : "Xác nhận sản phẩm đã chọn";
+      // đang chọn đúng (các) sản phẩm đã xác nhận -> ẩn nút; chọn khác -> hiện để đổi
+      const chosen = res && res.review_decision === "ACCEPT" ? res.chosen_candidates().map((c) => c.product_code) : null;
+      this.btnOk.hidden = !!chosen && chosen.length === codes.length && chosen.every((k) => codes.includes(k));
       this.btnNo.disabled = !can;
       this.btnLater.disabled = !can;
       this.btnClear.disabled = !(can && !!res.review_decision);
@@ -640,8 +707,9 @@
       const row = this._currentSourceRow();
       const res = row !== null ? this.table.resultAt(row) : null;
       if (!res || !DECIDABLE.has(res.status)) return;
-      const code = decision === "ACCEPT" ? this._selectedCode() : null;
-      if (decision === "ACCEPT" && !code) return;
+      const codes = decision === "ACCEPT" ? this._selectedCodes() : [];
+      const code = codes.length > 1 ? codes : (codes[0] || null);     // nhiều sản phẩm 1.00 -> mảng mã
+      if (decision === "ACCEPT" && !codes.length) return;
       if (decision === "ACCEPT" && !res.candidates.length) return;
       // Tìm dòng chờ kế tiếp TRƯỚC khi quyết: sau khi quyết, dòng vừa duyệt đổi nhóm (Xác nhận -> Khớp)
       // nên bảng sắp/lọc lại và vị trí các dòng dịch đi.
