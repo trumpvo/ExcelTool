@@ -1,16 +1,11 @@
 # Build ban HTML 1 file (web/dist/ToolExcel.html) tren may chu GitHub.
-# Tu chay khi push thay doi trong web/ len nhanh dev hoac main; hoac tab Actions -> "Build HTML" -> Run workflow
-# (nut Run workflow chi hien khi file nay da co tren nhanh main).
-# Ket qua: muc Artifacts cua lan chay -> tai ToolExcel-html (zip) -> giai nen ra ToolExcel.html.
-# Day tag vX.Y.Z: dinh kem ToolExcel-X.Y.Z.html vao trang GitHub Release cua tag do.
+# CHI chay khi day tag vX.Y.Z (phat hanh): dinh kem ToolExcel-X.Y.Z.html vao trang GitHub Release cua tag do.
+# Ban thu chua phat hanh: gan tag thu (vd v0.5.2-rc1), hoac tab Actions -> "Build HTML" -> Run workflow
+# (nut Run workflow chi hien khi file nay da co tren nhanh main). Ket qua cung nam o muc Artifacts.
 name: Build HTML
 on:
   workflow_dispatch:
   push:
-    branches: [dev, main]
-    paths:
-      - "web/**"
-      - ".github/workflows/build-html.yml"
     tags: ["v*"]
 permissions:
   contents: write
