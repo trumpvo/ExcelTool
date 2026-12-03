@@ -47,24 +47,30 @@ main { flex: 1; min-height: 0; position: relative; }
 .danger-text { color: var(--danger); font-weight: 600; }
 
 /* ---------- thanh trên + tab ---------- */
+/* nền xanh nhạt chuyển dần (cùng tông chân trang) để thanh trên nổi khỏi vùng làm việc #f3f6fb */
 .topbar {
-  display: flex; align-items: stretch; gap: 14px;
-  background: var(--base); border-bottom: 1px solid var(--border);
+  display: flex; align-items: stretch; gap: 14px; position: relative; z-index: 3;
+  background: linear-gradient(90deg, #dce8fc 0%, #e8f0fd 45%, #f3f7fe 100%);
+  border-bottom: 1px solid #d9e3f3; box-shadow: 0 1px 4px rgba(30, 58, 138, .06);
   padding: 0 18px; height: 50px; flex: none;
 }
-.brand { font-weight: 700; font-size: 16px; color: #1e293b; align-self: center; letter-spacing: .2px;
-  display: flex; align-items: center; gap: 8px; margin-right: 18px; }
-.brand-logo .ico { width: 24px; height: 24px; display: block; }
-.tabs { display: flex; gap: 2px; }
+.brand { font-weight: 700; font-size: 16px; color: #1e3a8a; align-self: center; letter-spacing: .2px;
+  display: flex; align-items: center; gap: 9px; margin-right: 18px; }
+.brand-logo { display: flex; padding: 4px; background: #fff; border-radius: 9px;
+  box-shadow: 0 1px 3px rgba(30, 58, 138, .14), inset 0 0 0 1px #dfe8f6; }
+.brand-logo .ico { width: 22px; height: 22px; display: block; }
+.tabs { display: flex; gap: 4px; align-items: flex-end; }
 .tab {
-  background: transparent; border: 0; border-bottom: 2px solid transparent;
-  padding: 0 16px; height: 100%; font: inherit; color: #475569; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 7px;
+  background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 10px 10px 0 0;
+  padding: 0 16px; height: 40px; font: inherit; color: #475569; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px; transition: background .12s, color .12s;
 }
 .tab .ico { width: 16px; height: 16px; }
-.tab:hover { color: var(--text); background: #f6f8fa; }
-.tab.active { color: var(--primary); font-weight: 600; border-bottom-color: var(--primary); }
-.version { color: #9ca3af; font-size: 11px; align-self: center; white-space: nowrap; }
+.tab:hover { color: #1e3a8a; background: rgba(255, 255, 255, .6); }
+.tab.active { color: var(--primary); font-weight: 600; background: #fff; border-bottom-color: var(--primary);
+  box-shadow: 0 -1px 3px rgba(30, 58, 138, .07), inset 0 1px 0 #e3eaf6; }
+.version { color: #64748b; font-size: 11px; align-self: center; white-space: nowrap;
+  background: rgba(255, 255, 255, .7); border: 1px solid #dbe4f3; border-radius: 999px; padding: 2px 10px; }
 
 #errbar {
   display: flex; align-items: center; gap: 10px; flex: none;
@@ -90,6 +96,12 @@ main { flex: 1; min-height: 0; position: relative; }
 .sb-master .ico { color: #2563eb; }
 .sb-alias .ico { color: #16a34a; }
 .sb-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px #dcfce7; flex: none; }
+.sb-pdf .ico { color: #2563eb; }
+.sb-pdf .ico.ico { width: 13px; height: 13px; }
+.sb-name b { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+.sb-muted .sb-lbl { color: #64748b; }
+.sb-caution { border-color: #f6d79b; background: #fff7e6; }
+.sb-caution .ico, .sb-caution b { color: #92400e; }
 .sb-warn { border-color: #f6cccc; background: #fff5f5; }
 .sb-warn .sb-dot { background: #dc2626; box-shadow: 0 0 0 3px #fee2e2; }
 .sb-warn b { color: var(--danger); }
@@ -407,3 +419,88 @@ table.hist-table td:nth-child(3) { max-width: 280px; overflow: hidden; text-over
 .tab-compare table.cands th { background: #f4f7fc; }
 .tab-compare .detail-info { border-radius: 10px; border-color: #e3e9f3; }
 .tab-compare .bottom .btn-primary { padding: 5px 18px; }
+
+/* ---------- tab PDF ---------- */
+.tab-pdf { background: #f3f6fb; }
+.pdf-top > .card { display: flex; flex-direction: column; justify-content: center; gap: 7px; min-width: 0; }
+.pdf-file-card, .pdf-find-card { flex: 1 1 0; }   /* 2 thẻ chia đều 50:50 */
+.pdf-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 24px; font-size: 12px; }
+.pdf-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px; border-radius: 999px;
+  border: 1px solid transparent; font-weight: 600; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pdf-chip .ico { width: 13px; height: 13px; }
+.pdf-chip.c-info { background: #eef4ff; border-color: #cfdcf7; color: #1d4ed8; }
+.pdf-chip.c-ok { background: #ecfdf3; border-color: #bfe8cf; color: #15803d; }
+.pdf-chip.c-warn { background: #fff7e6; border-color: #f6d79b; color: #92400e; }
+/* ô tìm: cùng khung bo tròn như ô file của tab Đối chiếu */
+.pdf-find-field { padding-right: 4px; }
+.pdf-find-field:focus-within { border-color: #2f6fe4; box-shadow: 0 0 0 3px rgba(47, 111, 228, .15); }
+.pdf-find-field .find-ico { width: 17px; height: 17px; color: #64748b; }
+.pdf-find-field input.pdf-find { border: 0; background: transparent; outline: none; box-shadow: none; padding: 3px 0;
+  min-height: 28px; font-size: 14px; min-width: 0; }
+.pdf-count { flex: none; font-size: 12px; font-weight: 600; color: #1d4ed8; background: #eef4ff; border-radius: 999px;
+  padding: 2px 9px; white-space: nowrap; }
+.pdf-count.none { color: var(--danger); background: #fdecec; }
+.pdf-navgrp { display: inline-flex; flex: none; }
+.pdf-navgrp .pdf-nav { width: 34px; min-height: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center;
+  justify-content: center; border-color: #d7deea; }
+.pdf-navgrp .pdf-nav:first-child { border-radius: 10px 0 0 10px; }
+.pdf-navgrp .pdf-nav:last-child { border-radius: 0 10px 10px 0; margin-left: -1px; }
+.pdf-hint { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #64748b; min-height: 24px; white-space: nowrap; }
+.pdf-hint .dot { margin: 0 6px; color: #b6c0cf; }
+.pdf-hint .h-ctrl { display: inline-flex; align-items: center; gap: 4px; }
+.pdf-hint kbd { font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1; color: #334155; background: #f4f7fc; border: 1px solid #d7deea;
+  border-bottom-width: 2px; border-radius: 5px; padding: 2px 5px; }
+/* công tắc "Không dấu" */
+.pdf-switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; color: #334155; font-weight: 500; flex: none; }
+.pdf-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.pdf-switch .sw { position: relative; width: 30px; height: 17px; border-radius: 999px; background: #cbd5e1; transition: background .15s; }
+.pdf-switch .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(15, 23, 42, .3); transition: transform .15s; }
+.pdf-switch input:checked + .sw { background: #2f6fe4; }
+.pdf-switch input:checked + .sw::after { transform: translateX(13px); }
+.pdf-switch input:focus-visible + .sw { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 1500px) {
+  .pdf-hint .dot { margin: 0 3px; }
+}
+@media (max-width: 1400px) {
+  .pdf-hint .h-ctrl { display: none; }
+}
+.pdf-list-card, .pdf-viewer { box-shadow: 0 1px 3px rgba(15, 23, 42, .06); }
+.pdf-body { flex: 1; min-height: 0; display: flex; gap: 10px; }
+.pdf-list-card { flex: 0 0 320px; display: flex; flex-direction: column; gap: 8px; min-height: 0;
+  border-radius: 12px; border-color: #e3e9f3; padding: 10px 12px; }
+.pdf-list { flex: 1; min-height: 0; overflow: auto; font-size: 12.5px; }
+.pdf-list-page { font-weight: 600; color: #1e3a8a; margin: 8px 0 3px; }
+.pdf-list-page:first-child { margin-top: 0; }
+.pdf-list-item { padding: 4px 6px; border-radius: 6px; cursor: pointer; line-height: 1.35; word-break: break-word; }
+.pdf-list-item:hover { background: #f1f6ff; }
+.pdf-list-item.cur { background: #ffe6c7; }
+.pdf-list-item mark { background: #ffe27a; color: inherit; padding: 0 1px; border-radius: 2px; }
+.pdf-viewer { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; position: relative;
+  border-radius: 12px; border-color: #e3e9f3; padding: 8px 10px; }
+/* số trang nổi ở góc khung xem, tự cập nhật khi cuộn (thay cụm nút ◀ Trang ▶) */
+.pdf-pageno { position: absolute; right: 26px; bottom: 18px; z-index: 2; pointer-events: none;
+  background: rgba(15, 23, 42, .72); color: #fff; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.pdf-scroll { flex: 1; min-height: 0; overflow: auto; background: #e9eef6; border-radius: 8px; padding: 12px; position: relative; }
+.pdf-page { position: relative; flex: none; background: #fff; box-shadow: 0 1px 6px rgba(15, 23, 42, .18); }
+.pdf-canvas { display: block; }
+.pdf-hl-layer { position: absolute; inset: 0; pointer-events: none; }
+.pdf-hl { position: absolute; background: rgba(255, 214, 0, .42); border-radius: 2px; }
+.pdf-hl.cur { background: rgba(255, 128, 0, .55); outline: 2px solid #ea580c; }
+.pdf-empty { text-align: center; margin-top: 40px; }
+/* lớp chữ chọn/copy được trên trang PDF (rút từ pdf_viewer.css của PDF.js, viết phẳng không lồng) */
+.pdf-page .textLayer { position: absolute; inset: 0; width: 100% !important; height: 100% !important; overflow: clip;
+  text-align: initial; opacity: 1; line-height: 1; letter-spacing: normal; word-spacing: normal;
+  -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0;
+  z-index: 2; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.pdf-page .textLayer span, .pdf-page .textLayer br { color: transparent; position: absolute; white-space: pre; cursor: text;
+  transform-origin: 0% 0%; -webkit-user-select: text; user-select: text; }
+.pdf-page .textLayer > :not(.markedContent), .pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.pdf-page .textLayer .markedContent { display: contents; }
+.pdf-page .textLayer ::selection { background: rgba(37, 99, 235, .3); color: transparent; }
+.pdf-page .textLayer br::selection { background: transparent; }
+.pdf-hl-layer { z-index: 1; }

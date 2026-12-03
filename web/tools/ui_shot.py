@@ -178,6 +178,83 @@ def check_tooltips(js, sels: dict) -> list:
     return fails, res
 
 
+
+SEL_JS = ("const pg = document.querySelector('.pdf-page[data-page=\"%d\"] .textLayer');"
+          "await new Promise(r => setTimeout(r, 400));"
+          "if (!pg || !pg.children.length) return {text: '', spans: 0};"
+          "const r = document.createRange(); r.selectNodeContents(pg);"
+          "const s = getSelection(); s.removeAllRanges(); s.addRange(r);"
+          "const text = s.toString(); s.removeAllRanges();"
+          # lệch vị trí: ô tô vàng (chỗ khớp) so với span chứa chữ đó
+          "const hl = document.querySelector('.pdf-page[data-page=\"%d\"] .pdf-hl');"
+          "let off = null; if (hl) { const hb = hl.getBoundingClientRect();"
+          " const sp = [...pg.querySelectorAll('span')].map(x => x.getBoundingClientRect())"
+          ".filter(b => Math.abs(b.top - hb.top) < 20).sort((a, b) => Math.abs(a.top - hb.top) - Math.abs(b.top - hb.top))[0];"
+          " if (sp) off = Math.round(Math.abs(sp.top - hb.top) + Math.abs(sp.bottom - hb.bottom)); }"
+          "return {text, spans: pg.querySelectorAll('span').length, off};")
+
+def check_pdf_tab(js, shot=lambda _n: None) -> list:
+    """Tab PDF: mở PDF thử (web/tests/fixtures), tìm như Ctrl+F — Enter nhảy đúng trang/dòng, không dấu,
+    font TCVN3 tự chuyển mã, PDF ảnh scan có cảnh báo."""
+    fails = []
+    fx = WEB / "tests" / "fixtures"
+    js("TX.ui.debug.tab('pdf'); return true;")
+    shot("16a_pdf_empty")
+    foot = lambda: js("return document.getElementById('statusbar').textContent;")
+    if foot() != "Chưa mở file PDF":
+        fails.append(f"chân trang khi chưa mở PDF: {foot()}")
+    def open_(name):
+        b64s = base64.b64encode((fx / name).read_bytes()).decode()
+        return js(f"await TX.ui.debug.pdfOpen({json.dumps(name)}, __ab({json.dumps(b64s)})); return TX.ui.debug.pdfState();", 90)
+    st = open_("unicode.pdf")
+    if st["numPages"] != 6:
+        fails.append(f"unicode.pdf: {st}")
+    if not foot().endswith("File PDF:unicode.pdfSố trang:6 trangLoại ký tự:Unicode"):
+        fails.append(f"chân trang unicode.pdf: {foot()}")
+    js("TX.ui.debug.pdfFind('hàm lượng'); return 1;")
+    seq = [js("TX.ui.debug.pdfEnter(false); await new Promise(r => setTimeout(r, 300)); const s = TX.ui.debug.pdfState();"
+              " return [s.count, s.page, s.curVisible];") for _ in range(4)]
+    if [x[:2] for x in seq] != [["1 / 4", 2], ["2 / 4", 3], ["3 / 4", 4], ["4 / 4", 6]] or not all(x[2] for x in seq):
+        fails.append(f"Enter không nhảy đúng trang/dòng: {seq}")
+    shot("16_pdf_search")
+    back = js("TX.ui.debug.pdfEnter(true); await new Promise(r => setTimeout(r, 300)); const s = TX.ui.debug.pdfState(); return [s.count, s.page];")
+    if back != ["3 / 4", 4]:
+        fails.append(f"Shift+Enter: {back}")
+    sel = js(SEL_JS % (4, 4), 30)
+    print("chọn chữ trang 4 (unicode):", sel)
+    if "Không chấp nhận hàm lượng khác danh mục" not in sel["text"] or (sel["off"] is not None and sel["off"] > 8):
+        fails.append(f"lớp chữ chọn/copy (unicode): {sel}")
+    js("const sp = document.querySelectorAll('.pdf-page[data-page=\"4\"] .textLayer span');"
+       "const r = document.createRange(); r.setStart(sp[1].firstChild, 0); r.setEnd(sp[2].firstChild, 25);"
+       "getSelection().removeAllRanges(); getSelection().addRange(r); return 1;")
+    shot("16d_pdf_select")
+    js("getSelection().removeAllRanges(); return 1;")
+    if js("TX.ui.debug.pdfFind('ham luong', true); return TX.ui.debug.pdfState().count;") != "4 kết quả":
+        fails.append("tìm không dấu không ra")
+    st = open_("tcvn3.pdf")
+    js("TX.ui.debug.pdfFind('như danh mục'); return 1;")
+    if "TCVN3" not in st["info"] or js("return TX.ui.debug.pdfState().count;") != "1 kết quả":
+        fails.append(f"TCVN3: {st['info']}")
+    js("TX.ui.debug.pdfEnter(false); return 1;")
+    sel = js(SEL_JS % (3, 3), 30)
+    print("chọn chữ trang 3 (TCVN3):", sel)
+    if "nồng độ, hàm lượng phải đúng như danh mục" not in sel["text"]:
+        fails.append(f"lớp chữ chọn/copy (TCVN3 phải ra Unicode): {sel}")
+    shot("16b_pdf_tcvn3")
+    if "Loại ký tự:TCVN3 → Unicode" not in foot():
+        fails.append(f"chân trang tcvn3.pdf: {foot()}")
+    st = open_("scan.pdf")
+    shot("16c_pdf_scan")
+    if "Loại ký tự:Ảnh scan (không có chữ)" not in foot():
+        fails.append(f"chân trang scan.pdf: {foot()}")
+    if "scan" not in st["info"]:
+        fails.append(f"scan: {st['info']}")
+    js("TX.ui.debug.tab('compare'); return true;")
+    if "Master:" not in foot():
+        fails.append(f"chân trang tab Đối chiếu phải giữ như cũ: {foot()}")
+    return fails
+
+
 def _prep_qt_env(scratch: Path) -> None:
     import PySide6
     src = Path(PySide6.__file__).parent / "Qt" / "plugins" / "platforms"
@@ -482,6 +559,15 @@ def main() -> int:
                 print("  ✗", f)
         else:
             print("sửa master trên bảng: ✓")
+
+        # ---------------- PDF ----------------
+        fails_p = check_pdf_tab(js, shot)
+        if fails_p:
+            ok = False
+            for f in fails_p:
+                print("  ✗", f)
+        else:
+            print("tab PDF: ✓")
 
         # ---------------- cấu hình ----------------
         js("TX.ui.debug.tab('settings'); return true;")

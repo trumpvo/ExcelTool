@@ -322,12 +322,15 @@
     play: [{ d: "M7 4.8v14.4L19 12z", fill: true }],
     stop: [{ d: "M7 7h10v10H7z", round: 2 }],
     chevron: ["M6 9l6 6 6-6"],
+    chevronUp: ["M6 15l6-6 6 6"],
+    search: ["M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z", "M20 20l-4-4"],
     info: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 16v-5", "M12 8h.01"],
     users: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
       "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
     download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M7 10l5 5 5-5", "M12 15V3"],
     clock: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 6v6l4 2"],
     undo: ["M3 7v6h6", "M21 17a9 9 0 0 0-15-6.7L3 13"],
+    file: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M9 13h6", "M9 17h6"],
     shield: ["M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z", "M9 12l2 2 4-4"],
     check: ["M5 13l4 4L19 7"],
     scale: ["M12 3v18", "M7 21h10", "M5 7h14", "M5 7l-3 7a3 3 0 0 0 6 0z", "M19 7l-3 7a3 3 0 0 0 6 0z"],
@@ -352,6 +355,13 @@
     if (name === "excel") {
       add("rect", { x: "2.5", y: "2.5", width: "19", height: "19", rx: "4", fill: "#1d7a46" });
       add("path", { d: "M8.5 8l7 8M15.5 8l-7 8", stroke: "#fff", "stroke-width": "2.4", "stroke-linecap": "round", fill: "none" });
+      return svg;
+    }
+    if (name === "pdf") {          // ô vuông đỏ có chữ PDF (logo file PDF)
+      add("rect", { x: "2.5", y: "2.5", width: "19", height: "19", rx: "4", fill: "#d93a2b" });
+      const t = add("text", { x: "12", y: "15.2", "text-anchor": "middle", fill: "#fff",
+        "font-size": "7.6", "font-weight": "700", "font-family": "Arial, Helvetica, sans-serif" });
+      t.textContent = "PDF";
       return svg;
     }
     for (const p of ICONS[name] || []) {

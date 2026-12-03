@@ -4,7 +4,9 @@
     "vendor/decimal.min.js",
     "vendor/xlsx.mini.min.js",
     "vendor/exceljs.min.js",
-    "vendor/jszip.min.js"
+    "vendor/jszip.min.js",
+    "vendor/pdfjs.min.js",
+    "vendor/pdfjs.worker.min.js"
   ],
   "core": [
     "src/core/ns.js",
@@ -27,6 +29,7 @@
     "src/app/exporter.js",
     "src/app/store.js",
     "src/app/pipeline.js",
+    "src/app/pdf.js",
     "src/app/app.js"
   ],
   "ui": [
@@ -35,6 +38,7 @@
     "src/ui/tab_compare.js",
     "src/ui/tab_master.js",
     "src/ui/tab_settings.js",
+    "src/ui/tab_pdf.js",
     "src/ui/main.js"
   ],
   "css": [
