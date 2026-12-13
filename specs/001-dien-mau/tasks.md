@@ -176,20 +176,26 @@ Test viết **trước** code của module đó và phải đỏ trước khi vi
 
 ## Phase 6: US4 — AI đọc trang 1 PDF (M0, P4, P5)
 
-- [ ] T041 [US4] **Xin phép user** cài `@anthropic-ai/sdk`, `@google/genai` vào `.tools/npm`. Chưa được phép thì dừng phase này.
+- [x] T041 [US4] **Xin phép user** cài `@anthropic-ai/sdk`, `@google/genai` vào `.tools/npm`. Chưa được phép thì dừng phase này.
+  - User cho phép 2026-12-13. Đã cài `@anthropic-ai/sdk` 1.20.0, `@google/genai` 3.9.0.
 - [ ] T042 [P] [US4] Viết `web/tools/ai_probe.mjs` (M0):
   - đọc key từ biến môi trường, không in key;
   - chạy trang 1 thật × {Haiku 5.5, Sonnet 5.5, Gemini Flash} → bảng đúng/sai, token, ms.
   - **Cần user đồng ý gửi ảnh.**
-- [ ] T043 [US4] Viết `web/tools/make_ai_sdk.mjs`: esbuild IIFE → `web/vendor/*.min.js` + license. Thêm vendor vào manifest; đo kích thước HTML.
-- [ ] T044 [US4] Viết `web/src/app/ai.js`: registry, timeout 60 s, retry 2 lần (2 s, 6 s), dự phòng, giới hạn chi tiêu/ngày, `ai.usage`.
-- [ ] T045 [US4] Viết `web/src/app/ai_claude.js`, `ai_gemini.js`:
+- [x] T043 [US4] Viết `web/tools/make_ai_sdk.mjs`: esbuild IIFE → `web/vendor/*.min.js` + license. Thêm vendor vào manifest; đo kích thước HTML.
+  - anthropic.min.js 437 KB, genai.min.js 459 KB. HTML 3,88 → 4,79 MB (+0,9 MB, dưới ngưỡng báo 1 MB).
+- [x] T044 [US4] Viết `web/src/app/ai.js`: registry, timeout 60 s, retry 2 lần (2 s, 6 s), dự phòng, giới hạn chi tiêu/ngày, `ai.usage`.
+- [x] T045 [US4] Viết `web/src/app/ai_claude.js`, `ai_gemini.js`:
   - `listModels`/`test`/`readImage`/`locate`/`estimate`/`error`;
   - Claude: `dangerouslyAllowBrowser`, thinking disabled, structured output;
   - kiểm tên tham số theo tài liệu SDK lúc code.
   - Kiểm schema kết quả bằng code.
-- [ ] T046 [US4] Cấu hình › AI: bật/tắt (mặc định tắt) + thông báo lần đầu; key (máy/phiên, không vào sao lưu); model; kiểm kết nối; bảng giá; giới hạn/ngày.
+  - Đã làm: adapter có `json()` chung (system + parts ảnh/chữ + schema); `readImage`/`locate` dựng trên đó ở T049 / Phase 7.
+  - Tắt thinking theo model: Haiku 5.5 `disabled`, Sonnet 5.5 `between_tools`, Opus 5.5 không tắt được → effort `low` + nới max_tokens. Gemini 2.5 Flash `thinkingBudget: 0`.
+  - Test `web/tests/ai.test.cjs` (SDK thật + fetch giả, không gọi mạng).
+- [x] T046 [US4] Cấu hình › AI: bật/tắt (mặc định tắt) + thông báo lần đầu; key (máy/phiên, không vào sao lưu); model; kiểm kết nối; bảng giá; giới hạn/ngày.
   - CSP `connect-src` trong `shell.html`; **thử lại mọi tab cũ + PDF.js worker**.
+  - Đã làm: ui_shot qua mọi tab, 0 lỗi console, 0 request http(s) khi AI tắt. Chưa làm: model riêng cho đọc ảnh / tìm chỗ, bật/tắt xem trước, chi phí tháng.
 - [ ] T047 [US4] Thử kết nối thật trên Edge + Chrome Windows 11, mạng công ty (cần user).
 - [ ] T048 [US4] Thêm `TX.pdf.capture_page1(doc, {region})` trong `web/src/app/pdf.js`. Các bước:
   - render;

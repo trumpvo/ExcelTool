@@ -685,3 +685,15 @@ details.fill-grp > summary { cursor: pointer; }
 .docv-tbl tr.docv-rowspot.ok > td { box-shadow: inset 0 0 0 9999px rgba(187, 247, 208, .45); }
 .docv-tbl tr.docv-rowspot { outline: 2px solid #e11d48; }
 .docv-tbl tr.docv-rowspot.ok { outline-color: #16a34a; }
+
+/* ---- Cấu hình › AI (spec §10.2) ---- */
+.settings-ai .ai-toggle { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; cursor: pointer; }
+.settings-ai .ai-grid { display: grid; grid-template-columns: max-content minmax(180px, 280px); gap: 6px 12px; align-items: center; margin-bottom: 6px; }
+.settings-ai .ai-prov { border-top: 1px solid var(--line, #e5e7eb); padding-top: 6px; margin-top: 6px; }
+.settings-ai .ai-key input[type=password], .settings-ai .ai-key input[type=text] { flex: 1 1 260px; min-width: 200px; font-family: ui-monospace, monospace; }
+.settings-ai .ai-model input { flex: 0 1 240px; }
+.settings-ai .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.settings-ai .ai-prices { width: auto; }
+.settings-ai .ai-prices input { width: 80px; }
+.settings-ai .ai-limit input { width: 80px; }
+.ok-text { color: #15803d; }

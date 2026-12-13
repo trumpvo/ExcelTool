@@ -313,9 +313,14 @@ TX.ai.adapters.claude / .gemini = {
 2 lần (2 s, 6 s) → hết thì sang nhà dự phòng (nếu có key) → hết thì báo lỗi, phiên vẫn tiếp tục được bằng tay.
 Lỗi `auth`/`quota`/`blocked` không thử lại.
 
-- Claude: SDK `dangerouslyAllowBrowser: true` (sinh header `anthropic-dangerous-direct-browser-access`), không bật
-  thinking (`thinking: {type: "disabled"}`), `max_tokens` 200 (readImage) / 8.000 (locate), dùng structured output theo JSON schema.
-- Gemini: `responseMimeType: "application/json"` + `responseSchema`.
+- Claude: SDK `dangerouslyAllowBrowser: true` (sinh header `anthropic-dangerous-direct-browser-access`), `max_tokens` 200
+  (readImage) / 8.000 (locate), structured output `output_config.format = {type: "json_schema", schema}`.
+  Tắt thinking theo model (kiểm 2026-12-13): Haiku 5.5 `{type: "disabled"}`; Sonnet 5.5 `{type: "between_tools"}`;
+  Opus 5.5 không tắt được → `effort: "low"` và nới `max_tokens` (≥ 2.000).
+- Gemini: `responseMimeType: "application/json"` + `responseJsonSchema` (cùng JSON schema với Claude);
+  `gemini-2.5-flash*` tắt thinking bằng `thinkingBudget: 0`, model khác nới `maxOutputTokens`.
+- Đã làm (T044–T045): adapter có hàm chung `json({key, model, system, parts, schema, maxTokens, signal})`;
+  `readImage`/`locate` là prompt + schema dựng trên hàm này (T049, Phase 7).
 - Tên tham số SDK cụ thể kiểm lại theo tài liệu SDK lúc code, không viết theo trí nhớ.
 - **Mọi kết quả AI kiểm lại schema bằng code** (không tin structured output tuyệt đối). Sai schema → `bad_output`,
   thử lại 1 lần.

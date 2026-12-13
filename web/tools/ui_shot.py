@@ -746,13 +746,13 @@ def main() -> int:
         shot("14_settings")
         st_cfg = js("const r = document.getElementById('pane-settings');"
                     "return {titles: [...r.querySelectorAll('.settings-card > .title')].map(x => x.textContent),"
-                    " inputs: r.querySelectorAll('.settings-card:not(.settings-fill) :is(textarea, input, select, button)').length,"
+                    " inputs: r.querySelectorAll('.settings-card:not(.settings-fill):not(.settings-ai) :is(textarea, input, select, button)').length,"
                     " fill: r.querySelectorAll('.settings-fill .fill-saved input').length,"
                     " fs: r.querySelectorAll('.settings-fill .fill-fs-row').length,"
                     " special: r.querySelectorAll('.rules-table')[0] ? r.querySelectorAll('.rules-table')[0].querySelectorAll('tbody tr').length : 0,"
                     " hist: r.querySelectorAll('.hist-table:not(.rules-table) tbody tr').length};")
         print("cấu hình:", st_cfg)
-        if st_cfg["titles"] != ["Các lần chạy gần đây", "Quy tắc đặc thù", "Điền mẫu"] or st_cfg["inputs"] or not st_cfg["special"] or not st_cfg["hist"]:
+        if st_cfg["titles"] != ["Các lần chạy gần đây", "Quy tắc đặc thù", "Điền mẫu", "AI"] or st_cfg["inputs"] or not st_cfg["special"] or not st_cfg["hist"]:
             ok = False
             print("  ✗ tab Cấu hình không đúng thiết kế (2 mục chỉ đọc + mục Điền mẫu, có bảng lịch sử + danh sách sản phẩm đặc thù)")
         if st_cfg["fill"] < 9 or st_cfg["fs"] < 1:
@@ -760,6 +760,30 @@ def main() -> int:
             print("  ✗ Cấu hình › Điền mẫu: cần 9 ô Bên B và danh sách bộ trường")
         js("document.querySelector('#pane-settings .settings-fill').scrollIntoView(); return true;")
         shot("14b_settings_fill")
+        # ---- Cấu hình › AI: mặc định tắt; bật -> thanh dưới + Disclaimer đổi; tắt lại. Không có request http(s) nào.
+        ai0 = js("const r = document.querySelector('#pane-settings .settings-ai');"
+                 "r.scrollIntoView(); return {on: r.querySelector('.ai-toggle input').checked,"
+                 " keys: r.querySelectorAll('.ai-key input[type=password]').length,"
+                 " prices: r.querySelectorAll('.ai-prices tbody tr').length,"
+                 " disc: document.querySelector('#disclaimer .disc-text').textContent,"
+                 " csp: (document.querySelector('meta[http-equiv=Content-Security-Policy]') || {}).content || ''};")
+        shot("14c_settings_ai")
+        ai1 = js("await TX.ai.saveSettings({enabled: true}); TX.ui.bus.emit('ai-changed'); TX.ui.debug.tab('fill');"
+                 "const d = document.querySelector('#disclaimer .disc-text').textContent;"
+                 "const sb = document.getElementById('statusbar').textContent;"
+                 "await TX.ai.saveSettings({enabled: false}); TX.ui.bus.emit('ai-changed'); TX.ui.debug.tab('settings');"
+                 "return {disc: d, sb, back: document.querySelector('#disclaimer .disc-text').textContent};")
+        net = js("return performance.getEntriesByType('resource').map(e => e.name).filter(n => /^https?:/.test(n));")
+        print("cấu hình AI:", {k: (v if k != "csp" else v[:60]) for k, v in ai0.items()}, "| bật:", ai1["sb"][-40:], "| request mạng:", net)
+        if ai0["on"] or ai0["keys"] != 2 or ai0["prices"] < 3 or "không gởi dữ liệu" not in ai0["disc"] or "api.anthropic.com" not in ai0["csp"]:
+            ok = False
+            print("  ✗ Cấu hình › AI: phải tắt mặc định, có 2 ô key, bảng giá, Disclaimer 'không gởi', CSP connect-src")
+        if "AI: bật" not in ai1["disc"] or "Claude" not in ai1["sb"] or "không gởi dữ liệu" not in ai1["back"]:
+            ok = False
+            print("  ✗ Bật/tắt AI không đổi Disclaimer / thanh trạng thái")
+        if net:
+            ok = False
+            print("  ✗ Có request mạng khi AI tắt:", net)
         # các nút sao lưu/khôi phục/sửa quy tắc đã bỏ khỏi giao diện (2026-11-24) — TX.app vẫn có, test ở web/tests/app_store.test.cjs
         shot("15_settings_after")
     except Exception as e:  # noqa: BLE001

@@ -6,7 +6,9 @@
     "vendor/exceljs.min.js",
     "vendor/jszip.min.js",
     "vendor/pdfjs.min.js",
-    "vendor/pdfjs.worker.min.js"
+    "vendor/pdfjs.worker.min.js",
+    "vendor/anthropic.min.js",
+    "vendor/genai.min.js"
   ],
   "core": [
     "src/core/ns.js",
@@ -37,6 +39,9 @@
     "src/app/store.js",
     "src/app/pipeline.js",
     "src/app/pdf.js",
+    "src/app/ai.js",
+    "src/app/ai_claude.js",
+    "src/app/ai_gemini.js",
     "src/app/docx.js",
     "src/app/fill_app.js",
     "src/app/app.js"

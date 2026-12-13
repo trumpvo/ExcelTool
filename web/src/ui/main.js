@@ -63,7 +63,7 @@
         pill("sb-pdf sb-name", D.icon("file"), "Mẫu:", f.name),
         pill("sb-pdf", D.icon("pdf"), "PDF:", String(f.pdfs)),
         pill("sb-pdf", D.icon("search"), "Chỗ có thể cần điền:", String(f.spots)),
-        pill("sb-pdf sb-muted", D.icon("shield"), "AI:", "tắt"));
+        pill("sb-pdf" + (aiState().on ? "" : " sb-muted"), D.icon("shield"), "AI:", aiState().text));
       return;
     }
     sb.append(
@@ -71,6 +71,23 @@
       pill("sb-alias", D.icon("check"), "Cặp tên đã duyệt:", String(i.aliasCount || 0)),
       pill("sb-store" + (i.storage === "memory" ? " sb-warn" : ""), dot, "Dữ liệu lưu:",
         STORAGE_SHORT[i.storage] || i.storage || "—"));
+  }
+
+  /** Trạng thái AI cho thanh dưới + Disclaimer (spec §10.2). */
+  function aiState() {
+    const s = TX.ai ? TX.ai.settings() : { enabled: false };
+    if (!s.enabled) return { on: false, text: "tắt" };
+    const a = TX.ai.adapters[s.provider];
+    return { on: true, text: `${a ? a.label.split(" ")[0] : s.provider} ${s.models[s.provider] || ""}`.trim() };
+  }
+  function disclaimer() {
+    const t = document.querySelector("#disclaimer .disc-text");
+    if (!t) return;
+    const a = aiState();
+    D.clear(t);
+    t.append(D.el("b", { text: "Disclaimer: " }), a.on
+      ? `Tool do Trump viết, chạy trên máy này. AI: bật (${a.text}) — chỉ gửi khi bạn bấm Gửi ở tab Điền mẫu.`
+      : "Tool do Trump viết, chạy hoàn toàn trên máy này, không gởi dữ liệu đi đâu.");
   }
 
   function switchTab(name) {
@@ -157,6 +174,8 @@
     UI.bus.on("run-done", statusBar);
     UI.bus.on("pdf-changed", statusBar);
     UI.bus.on("fill-changed", statusBar);
+    UI.bus.on("ai-changed", () => { statusBar(); disclaimer(); });
+    disclaimer();
     Object.assign(UI.debug, state.tabs.compare.debugApi(), state.tabs.master.debugApi(), state.tabs.pdf.debugApi(),
       state.tabs.fill.debugApi(), {
       tab: switchTab,

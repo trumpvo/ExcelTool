@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
+<!-- Chỉ cho phép kết nối mạng tới 2 host AI (tab Điền mẫu, CONTRACT §1a). Script/worker/ảnh không bị giới hạn ở đây. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src https://api.anthropic.com https://generativelanguage.googleapis.com blob: data:">
 <meta name="tx-build" content="@VERSION@">
 <title>ToolExcel — Đối chiếu dữ liệu với Master Data</title>
 <!--@CSS-->

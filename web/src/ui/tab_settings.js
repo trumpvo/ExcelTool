@@ -2,6 +2,8 @@
  *   1) Các lần chạy gần đây
  *   2) Quy tắc đặc thù: tóm tắt bằng văn bản, chỉ đọc (không hiện/sửa special_rules.json)
  *   3) Điền mẫu (spec SPEC_DIEN_MAU.md §10.2, §20.3): thông tin cố định Bên B + bộ trường (xuất/nhập/sửa JSON) — sửa được.
+ *   4) AI (spec §10.2, CONTRACT §1a): bật/tắt (mặc định tắt), key, model, kiểm kết nối, bảng giá, giới hạn/ngày — sửa được.
+ *      Key không vào file sao lưu, không hiện lại đầy đủ (chỉ 4 ký tự cuối).
  * Các mục khác (cách lưu file, sao lưu/khôi phục, master gốc, phiên bản…) không hiện trên giao diện.
  * TX.app vẫn giữ các hàm đó.
  */
@@ -58,12 +60,129 @@
         f.card.classList.add("settings-fill");
         col.appendChild(f.card);
       }
+      if (TX.ai) {
+        const a = card("AI", "Mặc định tắt. Chỉ dùng ở tab Điền mẫu; chỉ gửi khi bạn bấm Gửi. Key và chi tiêu không vào file sao lưu.");
+        this.aiBox = a.body;
+        a.card.classList.add("settings-ai");
+        col.appendChild(a.card);
+      }
     }
 
     refresh() {
       this._fillHistory();
       this._fillRules();
       if (this.fillBox) this._fillFill();
+      if (this.aiBox) this._fillAI();
+    }
+
+    // ---------------------------------------------------------------- AI
+    _fillAI() {
+      const box = this.aiBox, A = TX.ai;
+      D.clear(box);
+      const s = A.settings();
+      const changed = () => { UI.bus.emit("ai-changed"); };
+
+      // bật/tắt
+      const on = el("input", { type: "checkbox", props: { checked: !!s.enabled } });
+      on.addEventListener("change", () => D.guard(null, "Không lưu được", async () => {
+        if (on.checked && !s.notice_seen) {
+          const ok = await D.confirm("Bật AI?", "Khi bạn bấm Gửi ở tab Điền mẫu, công cụ gửi tới nhà cung cấp AI đã chọn " +
+            "(api.anthropic.com hoặc generativelanguage.googleapis.com):\n• ảnh vùng đầu trang 1 của PDF — KHÔNG che;\n" +
+            "• văn bản mẫu Word đã che dữ liệu nhạy cảm.\nKhông gửi gì khi chưa bấm Gửi. Tắt AI bất cứ lúc nào ở đây.");
+          if (!ok) { on.checked = false; return; }
+        }
+        await A.saveSettings({ enabled: on.checked, notice_seen: s.notice_seen || on.checked });
+        changed(); this._fillAI();
+      }));
+      box.append(el("label", { class: "ai-toggle" }, on, el("b", { text: " Bật AI" }),
+        el("span", { class: "muted small", text: s.enabled ? "  — đang bật, chỉ gửi khi bạn bấm Gửi" : "  — đang tắt, không gửi dữ liệu ra ngoài" })));
+
+      // nhà chính / dự phòng
+      const ids = Object.keys(A.adapters);
+      const prov = el("select", null, ...ids.map((id) => el("option", { value: id, text: A.adapters[id].label, props: { selected: s.provider === id } })));
+      const fb = el("select", null, el("option", { value: "", text: "Không" }),
+        ...ids.map((id) => el("option", { value: id, text: A.adapters[id].label, props: { selected: s.fallback === id } })));
+      const grid = el("div", { class: "ai-grid" },
+        el("label", { text: "Nhà cung cấp chính" }), prov, el("label", { text: "Dự phòng (khi nhà chính lỗi)" }), fb);
+      box.append(grid);
+
+      // từng nhà: key + model + kiểm kết nối
+      const models = {};
+      for (const id of ids) {
+        const ad = A.adapters[id], ki = A.keyInfo(id);
+        const sec = el("div", { class: "ai-prov" });
+        sec.append(el("div", { class: "subtitle", text: ad.label }));
+        const key = el("input", { type: "password", placeholder: ki.has ? `đã có key ${ki.tail}` : "dán API key", autocomplete: "off", spellcheck: "false" });
+        const show = D.button("Hiện", () => { key.type = key.type === "password" ? "text" : "password"; show.textContent = key.type === "password" ? "Hiện" : "Ẩn"; }, "soft");
+        const rem = el("select", null, el("option", { value: "1", text: "Lưu trên máy này", props: { selected: ki.remembered } }),
+          el("option", { value: "0", text: "Chỉ phiên này", props: { selected: ki.has && !ki.remembered } }));
+        const saveKey = D.button("Lưu key", () => D.guard(saveKey, "Không lưu được key", async () => {
+          if (!key.value.trim()) throw new Error("Chưa nhập key.");
+          await A.setKey(id, key.value, { remember: rem.value === "1" });
+          key.value = ""; D.toast("Đã lưu key."); changed(); this._fillAI();
+        }), "primary");
+        const delKey = ki.has ? D.button("Xoá key", () => D.guard(delKey, "Không xoá được", async () => {
+          await A.setKey(id, ""); D.toast("Đã xoá key."); changed(); this._fillAI();
+        }), "danger") : null;
+        sec.append(el("div", { class: "row ai-key" }, key, show, rem, saveKey, delKey));
+        if (id === "gemini") sec.append(el("div", { class: "fv-warn small", text: "Gói miễn phí của Gemini: Google có thể dùng dữ liệu gửi lên. Dùng key có bật thanh toán cho tài liệu thật." }));
+
+        const dl = el("datalist", { id: `ai-models-${id}` });
+        const model = el("input", { type: "text", value: s.models[id] || ad.defaultModel || "", list: `ai-models-${id}`, placeholder: "tên model (gõ hoặc tải danh sách)" });
+        models[id] = model;
+        const load = D.button("Tải danh sách model", () => D.guard(load, "Không tải được danh sách", async () => {
+          const list = await A.listModels(id);
+          D.clear(dl);
+          for (const m of list.filter((x) => x.vision)) dl.append(el("option", { value: m.id, text: m.label }));
+          D.toast(`${list.length} model.`);
+        }), "soft");
+        const res = el("span", { class: "muted small" });
+        const tst = D.button("Kiểm kết nối", () => D.guard(tst, "Không kiểm được", async () => {
+          res.textContent = "đang kiểm…";
+          const r = await A.test(id, model.value.trim());
+          res.textContent = r.ok ? `✓ kết nối được (${r.ms} ms${r.model ? ", " + r.model : ""})` : `✗ ${r.error}`;
+          res.className = "small " + (r.ok ? "ok-text" : "fv-err");
+        }), "soft");
+        if (!ki.has) { load.disabled = true; tst.disabled = true; }
+        sec.append(el("div", { class: "row ai-model" }, el("label", { text: "Model" }), model, dl, load, tst, res));
+        box.append(sec);
+      }
+
+      // bảng giá + giới hạn
+      const priceModels = [...new Set([...Object.keys(A.DEFAULT_PRICES), ...Object.keys(s.prices), ...Object.values(s.models).filter(Boolean)])];
+      const pin = new Map();
+      const rows = priceModels.map((m) => {
+        const p = A.price(m) || {};
+        const i = el("input", { type: "number", min: "0", step: "0.01", value: p.in != null ? String(p.in) : "" });
+        const o = el("input", { type: "number", min: "0", step: "0.01", value: p.out != null ? String(p.out) : "" });
+        pin.set(m, { i, o });
+        return el("tr", null, el("td", { text: m }), el("td", null, i), el("td", null, o));
+      });
+      box.append(el("div", { class: "subtitle", text: "Bảng giá (USD / 1 triệu token) — dùng để ước chi phí và chặn theo giới hạn" }),
+        el("table", { class: "hist-table ai-prices" }, el("thead", null, el("tr", null, el("th", { text: "Model" }), el("th", { text: "Vào" }), el("th", { text: "Ra" }))),
+          el("tbody", null, ...rows)));
+      const u = A.usage();
+      const lim = el("input", { type: "number", min: "0", step: "0.1", value: String(s.daily_usd) });
+      box.append(el("div", { class: "row ai-limit" }, el("label", { text: "Giới hạn chi tiêu/ngày (USD)" }), lim,
+        el("span", { class: "muted small", text: `Hôm nay: ${u.calls} lần gọi, ≈ ${u.usd.toFixed(4)} USD` +
+          (u.unpriced ? ` (+${u.unpriced} lần chưa có giá)` : "") + ". Nên đặt thêm giới hạn ở trang quản lý của nhà cung cấp." })));
+
+      const save = D.button("Lưu cấu hình AI", () => D.guard(save, "Không lưu được", async () => {
+        const prices = {};
+        for (const [m, x] of pin) {
+          const i = x.i.value.trim(), o = x.o.value.trim();
+          if (!i && !o) continue;
+          if (!(+i >= 0) || !(+o >= 0) || i === "" || o === "") throw new Error(`Giá của ${m}: cần đủ 2 số ≥ 0.`);
+          const d = A.DEFAULT_PRICES[m];
+          if (!d || d.in !== +i || d.out !== +o) prices[m] = { in: +i, out: +o };
+        }
+        const mm = {};
+        for (const id of ids) mm[id] = models[id].value.trim();
+        const fbv = fb.value && fb.value !== prov.value ? fb.value : null;
+        await A.saveSettings({ provider: prov.value, fallback: fbv, models: mm, daily_usd: +lim.value, prices });
+        D.toast("Đã lưu cấu hình AI."); changed(); this._fillAI();
+      }), "primary");
+      box.append(el("div", { class: "row" }, save));
     }
 
     // ---------------------------------------------------------------- Điền mẫu
