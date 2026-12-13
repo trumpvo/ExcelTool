@@ -1,0 +1,711 @@
+/* Tab Điền mẫu — điều phối phiên (spec web/SPEC_DIEN_MAU.md §1, §11, G5; task T012).
+ *
+ * Trạng thái phiên:  S0 Trống ─► S1 Đã nạp file ─► S2 Dữ liệu đã duyệt ─► S3 Đề xuất đã duyệt ─► S4 Bản điền đã duyệt
+ *                    ─► S5 Checklist ─► S6 Đã xuất
+ * Cổng duyệt: mọi bước chỉ sang trạng thái kế khi can_advance(...).ok — không có bước nào tự chuyển.
+ * Quay lui về trạng thái X xoá kết quả của các bước sau X (UI hỏi xác nhận trước khi gọi back()).
+ *
+ * Phiên lưu tạm ở TX.store key "fill.session" (không vào file sao lưu). Bytes Word/Excel chỉ lưu khi nơi lưu là
+ * IndexedDB và tổng ≤ 30 MB (localStorage nhỏ, ghi lỗi sẽ kéo cả kho dữ liệu về "chỉ bộ nhớ"). Không lưu bytes PDF,
+ * chỉ lưu ảnh trang 1 đã chụp. Thiếu bytes khi khôi phục -> UI yêu cầu nạp lại file (so sha256).
+ */
+(function (TX) {
+  "use strict";
+
+  const SCHEMA = "toolexcel.fill-session/1";
+  const KEY = "fill.session";
+  const STATES = ["S0", "S1", "S2", "S3", "S4", "S5", "S6"];
+  const MAX_SESSION_BYTES = 30 * 1048576;
+  const LIMITS = { pdfs: 20, wordBytes: 20 * 1048576, excelBytes: 20 * 1048576, rows: 2000 };   // G5
+
+  const now = () => new Date().toISOString();
+  const idx = (s) => STATES.indexOf(s);
+
+  function newSession(fieldsetId) {
+    return {
+      schema: SCHEMA, state: "S0", created_at: now(), updated_at: now(), fieldset_id: fieldsetId || null,
+      template: null,          // { name, sha256, size, application, gate, confirmed, doc?: {name, sha256} }
+      pdfs: [],                // [{ name, sha256, pages, profile, capture:{region, px, image?}, sent, previewed }]
+      lists: [],               // [{ field, excel:{name, sha256, sheet, header_row, start_row, map, filters}, rows, approved }]
+      values: {},              // { field: Value (spec §3.4) }
+      spots: [],               // Spot[] (spec §3.5) + reviewed (bước 4)
+      checklist: null,         // [{ id, level, items }]
+      output: null,            // { name, sha256, mode }
+      decisions: [],           // [{ at, what, ref, from, to }]
+    };
+  }
+
+  function _fieldsOf(fieldset) { return (fieldset && fieldset.fields) || []; }
+
+  /** Trường cần có giá trị được duyệt ở bước 2: required, và không phải derived (tự tính). */
+  function _needsReview(f) { return f.source !== "derived" && f.type !== "list"; }
+
+  /** can_advance(session, fieldset) -> { ok, why, pending } cho cổng ra khỏi trạng thái hiện tại. */
+  function can_advance(session, fieldset) {
+    const s = session;
+    switch (s.state) {
+      case "S0": {
+        if (!s.template) return { ok: false, why: "Chưa chọn file Word mẫu." };
+        if (!s.template.confirmed) return { ok: false, why: "Chưa xác nhận dùng file Word này (bảng kiểm định dạng)." };
+        return { ok: true };
+      }
+      case "S1": {
+        const pending = [];
+        for (const f of _fieldsOf(fieldset)) {
+          if (!_needsReview(f)) continue;
+          const v = s.values[f.name];
+          const has = v && v.value !== "" && v.value !== null && v.value !== undefined;
+          if (has && v.status === "pending") pending.push(f.name);
+          else if (!has && f.required && f.fill !== false) pending.push(f.name);   // fill:false chỉ để kiểm chéo
+        }
+        for (const f of _fieldsOf(fieldset)) {
+          if (f.type !== "list") continue;
+          const l = s.lists.find((x) => x.field === f.name);
+          if (f.required && (!l || !l.approved)) pending.push(f.name);
+        }
+        return pending.length
+          ? { ok: false, why: `Còn ${pending.length} trường chưa duyệt hoặc chưa có giá trị.`, pending }
+          : { ok: true };
+      }
+      case "S2": {
+        const pending = s.spots.filter((p) => p.status === "pending").map((p) => p.id);
+        const noField = s.spots.filter((p) => p.status === "accepted" && (p.kind === "row"
+          ? !(p.list && (p.cells || []).some((c) => c.col)) : !p.field && p.action !== "delete")).map((p) => p.id);
+        if (pending.length) return { ok: false, why: `Còn ${pending.length} chỗ điền chưa duyệt.`, pending };
+        if (noField.length) return { ok: false, why: `${noField.length} chỗ đã nhận nhưng chưa gán trường.`, pending: noField };
+        if (!s.spots.some((p) => p.status === "accepted")) return { ok: false, why: "Chưa có chỗ điền nào được nhận." };
+        return { ok: true };
+      }
+      case "S3": {
+        const pending = s.spots.filter((p) => p.status === "accepted" && !p.reviewed).map((p) => p.id);
+        return pending.length ? { ok: false, why: `Còn ${pending.length} chỗ đã điền chưa đánh dấu "Đúng".`, pending } : { ok: true };
+      }
+      case "S4": {
+        if (!s.checklist) return { ok: false, why: "Chưa chạy checklist." };
+        const errs = s.checklist.filter((c) => c.level === "error");
+        const blocked = s.checklist.filter((c) => c.block);
+        if (blocked.length) return { ok: false, why: `Checklist có lỗi chặn xuất: ${blocked.map((c) => c.label || c.id).join(", ")}.`, pending: blocked.map((c) => c.id) };
+        if (errs.length && !s.force_export) return { ok: false, why: `Checklist còn ${errs.length} lỗi.`, pending: errs.map((c) => c.id) };
+        return { ok: true };
+      }
+      case "S5": return s.output ? { ok: true } : { ok: false, why: "Chưa xuất file." };
+      default: return { ok: false, why: "Phiên đã xong." };
+    }
+  }
+
+  function _log(s, what, ref, from, to) { s.decisions.push({ at: now(), what, ref, from, to }); s.updated_at = now(); }
+
+  /** Sang trạng thái kế nếu cổng cho phép. -> trạng thái mới. Ném lỗi nếu chưa được. */
+  function advance(session, fieldset) {
+    const g = can_advance(session, fieldset);
+    if (!g.ok) throw new Error(g.why);
+    const from = session.state, to = STATES[idx(from) + 1];
+    session.state = to;
+    _log(session, "state", null, from, to);
+    return to;
+  }
+
+  /** Bao nhiêu kết quả sẽ mất nếu quay về trạng thái `to` (để UI hỏi xác nhận). */
+  function back_loss(session, to) {
+    const t = idx(to);
+    const loss = [];
+    if (t < 1 && Object.keys(session.values).length) loss.push("giá trị đã duyệt");
+    if (t < 2 && session.spots.length) loss.push("chỗ điền đã duyệt");
+    if (t < 3 && session.spots.some((p) => p.reviewed)) loss.push("đánh dấu duyệt bản điền");
+    if (t < 4 && session.checklist) loss.push("kết quả checklist");
+    if (t < 5 && session.output) loss.push("file đã xuất");
+    return loss;
+  }
+
+  /** Quay về trạng thái `to` (trước trạng thái hiện tại), xoá kết quả các bước sau. */
+  function back(session, to) {
+    const t = idx(to), cur = idx(session.state);
+    if (t < 0 || t >= cur) throw new Error(`Không quay về ${to} từ ${session.state}.`);
+    if (t < 1) { session.values = {}; for (const l of session.lists) l.approved = false; }
+    if (t < 2) session.spots = [];
+    if (t < 3) for (const p of session.spots) delete p.reviewed;
+    if (t < 4) { session.checklist = null; delete session.force_export; }
+    if (t < 5) session.output = null;
+    _log(session, "back", null, session.state, to);
+    session.state = to;
+    return to;
+  }
+
+  /** check_limits({pdfs, wordBytes, excelBytes, rows}) -> [lỗi tiếng Việt] (G5). */
+  function check_limits(x) {
+    const e = [];
+    const mb = (n) => `${Math.round(n / 1048576)} MB`;
+    if (x.pdfs > LIMITS.pdfs) e.push(`Tối đa ${LIMITS.pdfs} file PDF mỗi phiên (đang có ${x.pdfs}).`);
+    if (x.wordBytes > LIMITS.wordBytes) e.push(`File Word quá lớn (${mb(x.wordBytes)}, tối đa ${mb(LIMITS.wordBytes)}).`);
+    if (x.excelBytes > LIMITS.excelBytes) e.push(`File Excel quá lớn (${mb(x.excelBytes)}, tối đa ${mb(LIMITS.excelBytes)}).`);
+    if (x.rows > LIMITS.rows) e.push(`Danh sách quá dài (${x.rows} dòng, tối đa ${LIMITS.rows} dòng mỗi bảng).`);
+    return e;
+  }
+
+  // ------------------------------------------------------------------ lưu / khôi phục phiên
+  function _b64(u8) {
+    let s = "";
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function _unb64(s) {
+    const bin = atob(s), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
+  }
+
+  /** Lưu phiên. blobs = { word?: Uint8Array, excel?: {[sha256]: Uint8Array} }. -> { savedBytes: bool, backend } */
+  async function saveSession(session, blobs = {}) {
+    session.updated_at = now();
+    const rec = { session };
+    const total = (blobs.word ? blobs.word.length : 0) +
+      Object.values(blobs.excel || {}).reduce((a, b) => a + b.length, 0);
+    const keepBytes = TX.store.backend === "indexeddb" && total > 0 && total <= MAX_SESSION_BYTES;
+    if (keepBytes) {
+      rec.blobs = { word: blobs.word ? _b64(blobs.word) : null, excel: {} };
+      for (const [k, v] of Object.entries(blobs.excel || {})) rec.blobs.excel[k] = _b64(v);
+    }
+    await TX.store.set(KEY, rec);
+    return { savedBytes: keepBytes, backend: TX.store.backend };
+  }
+
+  /** -> { session, blobs:{word, excel} } | null. Phiên khác schema -> bỏ (null). */
+  function loadSession() {
+    const rec = TX.store.get(KEY, null);
+    if (!rec || !rec.session || rec.session.schema !== SCHEMA) return null;
+    const blobs = { word: null, excel: {} };
+    if (rec.blobs) {
+      if (rec.blobs.word) blobs.word = _unb64(rec.blobs.word);
+      for (const [k, v] of Object.entries(rec.blobs.excel || {})) blobs.excel[k] = _unb64(v);
+    }
+    return { session: rec.session, blobs };
+  }
+
+  async function clearSession() { await TX.store.del(KEY); }
+
+  /** Bộ trường đang dùng: bộ user đã lưu (fill.fieldsets) hoặc bộ có sẵn. */
+  function fieldsets() {
+    const saved = TX.store.get("fill.fieldsets", null);
+    const own = saved && Array.isArray(saved.fieldsets) ? saved.fieldsets : [];
+    const ids = new Set(own.map((f) => f.id));
+    return [...own, ...TX.fill_presets.fieldsets.filter((f) => !ids.has(f.id))];
+  }
+  function fieldset(id) { return fieldsets().find((f) => f.id === id) || null; }
+
+  // ------------------------------------------------------------------ PDF nguồn
+  const _fold = (s) => String(s).normalize("NFD").replace(/\p{Mn}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+  /** Đoán hồ sơ PDF theo tên file: filename_hint (regex) trước, rồi từ khoá name_hints (không dấu, nguyên từ). */
+  function guess_profile(fileName, fs) {
+    const profiles = (fs && fs.profiles) || [];
+    const base = String(fileName).replace(/\.pdf$/i, "");
+    for (const p of profiles) {
+      if (!p.filename_hint) continue;
+      try { if (new RegExp(p.filename_hint, "u").test(base)) return p.id; } catch (e) { /* regex hỏng: bỏ qua */ }
+    }
+    // tách chữ/số dính nhau ("01TTK" -> "01 ttk") rồi so nguyên từ
+    const words = " " + _fold(base).replace(/[^a-z0-9]+/g, " ").replace(/(\d)([a-z])/g, "$1 $2").replace(/([a-z])(\d)/g, "$1 $2") + " ";
+    for (const p of profiles) for (const h of p.name_hints || []) if (words.includes(" " + _fold(h) + " ")) return p.id;
+    return null;
+  }
+  /** Thông tin nhẹ của 1 PDF (không đọc chữ cả file): { name, size, sha256, pages }. */
+  async function pdf_info(src, name) {
+    const bytes = src && typeof src.arrayBuffer === "function" ? new Uint8Array(await src.arrayBuffer()) : new Uint8Array(src);
+    const sha = await TX.docx.sha256(bytes);
+    TX.pdf.ensure_worker();
+    let pdf;
+    try { pdf = await globalThis.pdfjsLib.getDocument({ data: bytes.slice(0), isEvalSupported: false }).promise; }
+    catch (e) {
+      if (/password/i.test(String(e && e.message))) throw new Error("PDF có mật khẩu, không chụp được trang 1.");
+      throw new Error("Không mở được file PDF: " + String(e && e.message || e));
+    }
+    const pages = pdf.numPages;
+    try { await pdf.destroy(); } catch (e) { /* bỏ qua */ }
+    return { name: name || (src && src.name) || "file.pdf", size: bytes.length, sha256: sha, pages };
+  }
+
+  // ------------------------------------------------------------------ Cấu hình: Bên B (saved), tuỳ chọn điền, bộ trường
+  const SAVED_KEY = "fill.saved", SETTINGS_KEY = "fill.settings", FIELDSETS_KEY = "fill.fieldsets";
+  const DEFAULT_SETTINGS = { mode: "track", keep_highlight: true, strip_yellow: false };
+  const _empty = (v) => v === null || v === undefined || String(v).trim() === "";
+  const _clone = (x) => JSON.parse(JSON.stringify(x));
+
+  /** Giá trị cố định (nguồn `saved`, vd Bên B): { field: chuỗi } */
+  function savedValues() { const r = TX.store.get(SAVED_KEY, null); return (r && r.values) || {}; }
+  async function setSavedValues(values) {
+    const clean = {};
+    for (const [k, v] of Object.entries(values || {})) if (!_empty(v)) clean[k] = String(v).trim();
+    await TX.store.set(SAVED_KEY, { schema: 1, values: clean });
+  }
+  function settings() { return Object.assign({}, DEFAULT_SETTINGS, TX.store.get(SETTINGS_KEY, null) || {}); }
+  async function saveSettings(partial) {
+    const s = Object.assign(settings(), partial || {}, { schema: 1 });
+    if (!["track", "direct"].includes(s.mode)) throw new Error("Chế độ ghi không hợp lệ.");
+    await TX.store.set(SETTINGS_KEY, s);
+    return s;
+  }
+  /** Bộ trường do user lưu (trình sửa / nhập JSON). Lỗi -> ném Error tiếng Việt. */
+  async function saveFieldset(fs) {
+    const errs = TX.fill_fields.validate_fieldset(fs);
+    if (errs.length) throw new Error("Bộ trường không hợp lệ:\n• " + errs.join("\n• "));
+    const saved = TX.store.get(FIELDSETS_KEY, null);
+    const own = saved && Array.isArray(saved.fieldsets) ? saved.fieldsets.filter((f) => f.id !== fs.id) : [];
+    own.push(_clone(fs));
+    await TX.store.set(FIELDSETS_KEY, { schema: 1, fieldsets: own });
+  }
+  /** Xoá bộ trường user đã lưu (bộ có sẵn cùng id hiện lại). */
+  async function deleteFieldset(id) {
+    const saved = TX.store.get(FIELDSETS_KEY, null);
+    const own = saved && Array.isArray(saved.fieldsets) ? saved.fieldsets.filter((f) => f.id !== id) : [];
+    await TX.store.set(FIELDSETS_KEY, { schema: 1, fieldsets: own });
+  }
+  const isPreset = (id) => TX.fill_presets.fieldsets.some((f) => f.id === id);
+  const isCustom = (id) => { const s = TX.store.get(FIELDSETS_KEY, null); return !!(s && (s.fieldsets || []).some((f) => f.id === id)); };
+
+  // ------------------------------------------------------------------ bước 2: giá trị
+  const _field = (fs, name) => _fieldsOf(fs).find((f) => f.name === name) || null;
+
+  /** Đổ giá trị `saved` từ Cấu hình vào phiên (trường chưa có). Trạng thái "pending": user vẫn phải xác nhận. -> số trường đổ */
+  function prefill(session, fs) {
+    const saved = savedValues();
+    let n = 0;
+    for (const f of _fieldsOf(fs)) {
+      if (f.source !== "saved" || session.values[f.name] || _empty(saved[f.name])) continue;
+      const p = TX.fill_fields.parse(f.type, saved[f.name], f);
+      session.values[f.name] = { field: f.name, value: p.ok ? p.value : null, raw: saved[f.name], origin: "saved",
+        status: "pending", error: p.ok ? undefined : p.error };
+      n++;
+    }
+    return n;
+  }
+
+  /** User nhập/sửa giá trị 1 trường. raw rỗng = xoá. -> { ok, error? } (lỗi vẫn giữ raw để hiện lại). */
+  function setValue(session, fs, name, raw, opts = {}) {
+    const f = _field(fs, name);
+    if (!f) throw new Error(`Không có trường "${name}".`);
+    const prev = session.values[name] || null;
+    if (_empty(raw)) {
+      if (prev) { delete session.values[name]; _log(session, "value.clear", name, prev.value, null); }
+      return { ok: true };
+    }
+    const p = TX.fill_fields.parse(f.type, raw, f);
+    if (!p.ok) {
+      session.values[name] = Object.assign({}, prev || {}, { field: name, value: null, raw: String(raw), status: "pending", error: p.error,
+        origin: "user" });
+      return { ok: false, error: p.error };
+    }
+    const fromAi = prev && prev.origin === "ai_pdf" && prev.value !== p.value;
+    const v = { field: name, value: p.value, raw: String(raw), origin: "user", status: fromAi ? "edited" : "confirmed" };
+    if (opts.pdf || (prev && prev.pdf)) v.pdf = opts.pdf || prev.pdf;
+    if (prev && prev.reads) v.reads = prev.reads;
+    session.values[name] = v;
+    if (!prev || prev.value !== p.value) _log(session, "value.edit", name, prev ? prev.value : null, p.value);
+    return { ok: true };
+  }
+
+  /** Xác nhận các giá trị đang chờ (có giá trị, không lỗi). names bỏ trống = mọi trường. -> số đã xác nhận */
+  function confirmValues(session, names) {
+    let n = 0;
+    for (const [k, v] of Object.entries(session.values)) {
+      if (names && !names.includes(k)) continue;
+      if (v.status !== "pending" || _empty(v.value) || v.error) continue;
+      v.status = "confirmed";
+      _log(session, "value.confirm", k, null, v.value);
+      n++;
+    }
+    return n;
+  }
+
+  /** Trường danh sách: tạm bỏ qua (điền tay sau trong Word) — đến khi có bước Excel (pha 5). */
+  function skipList(session, field, skip = true) {
+    session.lists = session.lists.filter((l) => l.field !== field);
+    if (skip) session.lists.push({ field, skipped: true, approved: true });
+    _log(session, skip ? "list.skip" : "list.unskip", field, null, null);
+  }
+
+  /** Giá trị cuối của mọi trường (gồm derived). */
+  function values(session, fs, opts = {}) {
+    return TX.fill_fields.resolve(fs, session.values, { today: opts.today || _today(), lists: listRows(session) });
+  }
+  /** { tên danh sách: [values…] } của các danh sách đã duyệt (không tính danh sách bỏ qua). */
+  function listRows(session) {
+    const out = {};
+    for (const l of session.lists || []) if (l.approved && !l.skipped && Array.isArray(l.rows)) out[l.field] = l.rows.map((r) => r.values);
+    return out;
+  }
+
+  // ------------------------------------------------------------------ bước 2: danh sách từ Excel
+  const LISTS_KEY = "fill.lists";
+  /** Cấu hình Excel đã lưu cho 1 trường danh sách (sheet, dòng tiêu đề, ánh xạ, bộ lọc) — dùng lại lần sau. */
+  function listConfig(fsId, field) {
+    const all = TX.store.get(LISTS_KEY, null);
+    const saved = all && all.configs && all.configs[`${fsId}.${field}`];
+    return saved ? _clone(saved) : null;
+  }
+  async function saveListConfig(fsId, field, cfg) {
+    const all = TX.store.get(LISTS_KEY, null) || { schema: 1, configs: {} };
+    all.configs = all.configs || {};
+    all.configs[`${fsId}.${field}`] = _clone({ sheet: cfg.sheet, header_row: cfg.header_row, start_row: cfg.start_row,
+      map: cfg.map, filters: cfg.filters, sort: cfg.sort || null });
+    await TX.store.set(LISTS_KEY, all);
+  }
+  /** Lưới ô của 1 sheet (biểu diễn TX.excel_reader) + vùng gộp ô (đọc từ XML sheet). */
+  function sheetGrid(wb, sheet) {
+    const grid = TX.excel_reader.sheet_rows(wb, sheet, {}).map((r) => r.map((c) => (c && c.v !== undefined ? c.v : null)));
+    const merges = [];
+    try {
+      const ent = wb._x.sheets.find((s) => s.name === sheet);
+      const raw = ent && wb._x.files.get(ent.path);
+      const xml = raw ? new TextDecoder().decode(raw) : "";
+      for (const m of xml.matchAll(/<mergeCell\s+ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g)) {
+        merges.push({ r1: +m[2], c1: TX.fill_list.colIndex(m[1]) + 1, r2: +m[4], c2: TX.fill_list.colIndex(m[3]) + 1 });
+      }
+    } catch (e) { /* không đọc được vùng gộp: dùng cách lấp từ trái */ }
+    return { grid, merges };
+  }
+  /**
+   * Đọc danh sách cho trường `field` theo cfg -> { cfg, headers, rows, dropped, error }. Ghi vào phiên (chưa duyệt).
+   * src = { name, sha256 }; grid/merges từ sheetGrid.
+   */
+  function loadList(session, fs, field, src, gm, cfg) {
+    const lf = _field(fs, field);
+    if (!lf || lf.type !== "list") throw new Error(`"${field}" không phải trường danh sách.`);
+    const cols = lf.columns || [];
+    const c = Object.assign({}, cfg);
+    if (!c.header_row) c.header_row = TX.fill_list.guessHeaderRow(gm.grid, cols) || 1;
+    const headers = TX.fill_list.headers(gm.grid, c.header_row, gm.merges);
+    if (!c.map) c.map = TX.fill_list.guess(cols, headers);
+    if (!c.filters) c.filters = _clone((lf.excel && lf.excel.filters) || []);
+    if (!c.start_row) c.start_row = c.header_row + 1;
+    const v = values(session, fs);
+    const res = TX.fill_list.apply(gm.grid, c, cols, { get: (n) => v[n] });
+    if (res.error) res.error = res.error.replace(/"([a-z0-9_]+)"/, (m, n) => { const fd = _field(fs, n); return fd ? `"${fd.label}"` : m; });
+    if (res.rows.length > LIMITS.rows) throw new Error(check_limits({ rows: res.rows.length }).join(" "));
+    const prev = session.lists.find((l) => l.field === field);
+    const rec = { field, excel: Object.assign({ name: src.name, sha256: src.sha256 }, _clone(c)), rows: res.rows,
+      dropped: res.dropped.slice(0, 300), dropped_count: res.dropped.length, error: res.error || null, approved: false };
+    session.lists = session.lists.filter((l) => l.field !== field);
+    session.lists.push(rec);
+    if (!prev || prev.approved) _log(session, "list.load", field, prev ? prev.rows.length : null, res.rows.length);
+    return { cfg: c, headers, rows: res.rows, dropped: res.dropped, error: res.error || null };
+  }
+  /** Duyệt danh sách (cổng bước 2). Danh sách có dòng lỗi vẫn duyệt được (lỗi hiện ở checklist/bảng). */
+  function approveList(session, field, ok = true) {
+    const l = session.lists.find((x) => x.field === field);
+    if (!l || l.skipped) throw new Error("Chưa đọc danh sách từ Excel.");
+    if (ok && l.error) throw new Error(l.error);
+    if (ok && !l.rows.length) throw new Error("Danh sách không có dòng nào sau khi lọc.");
+    l.approved = !!ok;
+    _log(session, ok ? "list.approve" : "list.unapprove", field, null, l.rows.length);
+  }
+  function _today() {
+    const d = new Date(), p = (x) => String(x).padStart(2, "0");
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+
+  // ------------------------------------------------------------------ bước 3: chỗ điền
+  /** Lần đầu vào bước 3: lấy spot từ quét. Spot trong text box tự "Bỏ" (chưa hỗ trợ điền). */
+  function startSpots(session, scan, fs, doc) {
+    if (session.spots.length) return false;
+    session.spots = scan.spots.map((s) => {
+      const c = _clone(s);
+      if (c.flags.includes("in_textbox")) { c.status = "rejected"; c.note = "text box — chưa hỗ trợ điền"; }
+      return c;
+    });
+    if (doc) {
+      (scan.rows || []).forEach((r, k) => {
+        const sp = rowSpot(r, k + 1, fs, doc);
+        if (!sp) return;
+        session.spots.push(sp);
+        totalSpot(session, fs, doc, sp, k + 1);
+      });
+    }
+    return true;
+  }
+
+  /** Dòng "Tổng cộng" ngay dưới dòng mẫu: gợi ý ô trống cuối = trường derived sum(danh sách.cột). */
+  function totalSpot(session, fs, doc, rs, n) {
+    const part = doc.parts.find((p) => p.name === rs.part_file);
+    const tb = part.model.tables[rs.table - 1];
+    const next = tb.rows[rs.row];                      // dòng ngay dưới (0-based = rs.row)
+    if (!next || !rs.list) return;
+    const txt = (c) => c.paras.map((i) => part.model.paragraphs[i].text).join("").trim();
+    if (!/^(tổng|cộng)/iu.test(txt(next.cells[0]))) return;
+    const re = new RegExp(`^\\s*sum\\(\\s*${rs.list}\\.`);
+    const sumF = _fieldsOf(fs).find((f) => f.source === "derived" && re.test(f.derive || ""));
+    if (!sumF) return;
+    const cell = next.cells[next.cells.length - 1];
+    if (!cell || !cell.paras.length || cell === next.cells[0]) return;
+    const pids = cell.paras.map((i) => `¶${part.prefix}${part.first + i}`);
+    const have = session.spots.find((s) => s.kind !== "row" && pids.includes(s.para));
+    if (have) { if (!have.field) have.field = sumF.name; return; }
+    if (txt(cell)) return;
+    session.spots.push({ id: `t${n}`, part_file: part.name, para: pids[0], start: 0, end: 0, quote: "", before: txt(next.cells[0]).slice(-30),
+      field: sumF.name, part: "full", rule: "scan", confidence: "medium", origin: "scan", flags: [], kind: "inline", action: "replace",
+      color: "yellow", status: "pending", reasons: ["total_cell"] });
+  }
+
+  /** Cột có thể ghép với ô của bảng lặp: STT tự sinh + cột của danh sách (trừ cột chỉ để lọc). */
+  function rowColumns(fs, listName) {
+    const lf = _field(fs, listName);
+    return [{ name: "#stt", label: "STT", hints: ["Số TT", "TT"] },
+      ...((lf && lf.columns) || []).filter((c) => c.fill !== false)];
+  }
+  /** Đoán ghép ô dòng mẫu -> cột theo tiêu đề cột của bảng (dòng ngay trên). */
+  function guessCells(fs, listName, part, table, rowNo) {
+    const tb = part.model.tables[table - 1];
+    const row = tb.rows[rowNo - 1], head = tb.rows[rowNo - 2];
+    const names = (head ? head.cells : []).map((c) => ({ name: c.paras.map((i) => part.model.paragraphs[i].text).join(" ").trim() }));
+    const m = listName ? TX.fill_list.match(rowColumns(fs, listName), names) : {};
+    const byIdx = {};
+    for (const [col, hi] of Object.entries(m)) byIdx[hi] = col;
+    return row.cells.map((c, ci) => ({ c: ci + 1, col: byIdx[ci] || null, head: names[ci] ? names[ci].name : "" }));
+  }
+  /** Spot bảng lặp (kind "row") từ gợi ý của quét. */
+  function rowSpot(r, n, fs, doc) {
+    const part = doc.parts.find((p) => p.name === r.part_file);
+    const table = +String(r.table).replace(/\D/g, "");
+    const tb = part && part.model.tables[table - 1];
+    const row = tb && tb.rows[r.row - 1];
+    if (!row || !row.cells.length || !row.cells[0].paras.length) return null;
+    const lists = _fieldsOf(fs).filter((f) => f.type === "list");
+    const list = lists.length === 1 ? lists[0].name : null;
+    return { id: `r${n}`, kind: "row", part_file: part.name, table, row: r.row, para: `¶${part.prefix}${part.first + row.cells[0].paras[0]}`,
+      start: 0, end: 0, quote: `Dòng mẫu bảng T${table} (dòng ${r.row})`, before: "", list, cells: guessCells(fs, list, part, table, r.row),
+      paras: row.cells.flatMap((c) => c.paras).map((i) => `¶${part.prefix}${part.first + i}`),
+      field: null, part: "full", rule: "scan", confidence: "low", origin: "scan", flags: [], action: "rows", color: "red",
+      status: "pending", reasons: ["row"] };
+  }
+
+  /** Đổi 1 spot: { field, part, status, action }. */
+  function setSpot(session, fs, id, patch) {
+    const sp = session.spots.find((s) => s.id === id);
+    if (!sp) throw new Error(`Không có chỗ điền ${id}.`);
+    if (sp.kind === "row") return _setRowSpot(session, fs, sp, patch);
+    for (const k of ["field", "part", "status", "action"]) {
+      if (!(k in patch) || patch[k] === sp[k]) continue;
+      if (k === "status" && !["pending", "accepted", "rejected"].includes(patch[k])) throw new Error("Trạng thái không hợp lệ.");
+      if (k === "action" && !["replace", "insert_after", "delete"].includes(patch[k])) throw new Error("Cách điền không hợp lệ.");
+      _log(session, "spot." + k, id, sp[k], patch[k]);
+      sp[k] = patch[k];
+    }
+    if ("field" in patch) {
+      const f = _field(fs, sp.field);
+      if (f && !TX.fill_fields.parts(f.type === "list" ? "text" : f.type).includes(sp.part)) sp.part = "full";
+      if (sp.field && sp.status === "pending") { sp.status = "accepted"; _log(session, "spot.status", id, "pending", "accepted"); }
+    }
+    delete sp.reviewed;
+    return sp;
+  }
+
+  /** Spot bảng lặp: { status, list, cells:[{c, col}] }. Nhận bảng -> các chỗ thường trong dòng mẫu tự "Bỏ". */
+  function _setRowSpot(session, fs, sp, patch, doc) {
+    if ("list" in patch && patch.list !== sp.list) {
+      _log(session, "spot.list", sp.id, sp.list, patch.list);
+      sp.list = patch.list || null;
+      sp.cells = sp.cells.map((c) => ({ c: c.c, col: null, head: c.head }));
+    }
+    if (Array.isArray(patch.cells)) {
+      const allowed = new Set(rowColumns(fs, sp.list).map((c) => c.name));
+      for (const pc of patch.cells) {
+        const c = sp.cells.find((x) => x.c === pc.c);
+        if (!c) continue;
+        if (pc.col && !allowed.has(pc.col)) throw new Error(`Cột "${pc.col}" không có trong danh sách.`);
+        if ((pc.col || null) !== c.col) { _log(session, "spot.cell", `${sp.id}.${pc.c}`, c.col, pc.col || null); c.col = pc.col || null; }
+      }
+    }
+    if ("status" in patch && patch.status !== sp.status) {
+      if (!["pending", "accepted", "rejected"].includes(patch.status)) throw new Error("Trạng thái không hợp lệ.");
+      _log(session, "spot.status", sp.id, sp.status, patch.status);
+      sp.status = patch.status;
+      if (sp.status === "accepted") {
+        for (const s of session.spots) {
+          if (s.kind === "row" || s.status !== "pending" || s.part_file !== sp.part_file || !sp.paras) continue;
+          if (sp.paras.includes(s.para)) { s.status = "rejected"; s.note = `thuộc dòng mẫu bảng lặp ${sp.id}`; }
+        }
+      }
+    }
+    delete sp.reviewed;
+    return sp;
+  }
+
+  /** User bôi chọn chữ trong bản xem trước -> thêm chỗ điền. loc = { para, start, end, action, field?, part? } */
+  function addSpot(session, doc, loc) {
+    const fp = TX.docx.findPara(doc, loc.para);
+    if (!fp) throw new Error("Không tìm thấy đoạn đã chọn.");
+    const p = fp.para;
+    const start = loc.action === "insert_after" ? loc.end : loc.start, end = loc.end;
+    if (!(start >= 0 && end >= start && end <= p.text.length)) throw new Error("Vùng chọn không hợp lệ.");
+    for (let k = start; k < end; k++) if (p.chars[k].nospot) throw new Error("Vùng chọn có ký tự đặc biệt (ký hiệu Symbol) — chọn lại.");
+    const clash = session.spots.find((s) => s.status !== "rejected" && s.para === loc.para &&
+      (start < s.end && s.start < end || (start === end && start === s.end && s.action === "insert_after")));
+    if (clash) throw new Error(`Vùng chọn trùng chỗ điền ${clash.id}. Bỏ chỗ đó trước.`);
+    const n = session.spots.filter((s) => /^u\d+$/.test(s.id)).length + 1;
+    const sp = { id: `u${n}`, part_file: fp.part.name, para: loc.para, start, end, quote: p.text.slice(start, end),
+      before: p.text.slice(Math.max(0, start - 30), start), field: loc.field || null, part: loc.part || "full",
+      rule: "user", confidence: "high", origin: "user", flags: [], kind: "inline", action: loc.action || "replace",
+      color: "yellow", status: "accepted", reasons: [] };
+    session.spots.push(sp);
+    _log(session, "spot.add", sp.id, null, `${sp.para}:${sp.start}-${sp.end}`);
+    return sp;
+  }
+
+  /** Bỏ mọi chỗ còn chờ duyệt (chỗ quét thấy nhưng không cần điền). -> số chỗ */
+  function rejectPending(session) {
+    let n = 0;
+    for (const s of session.spots) if (s.status === "pending") { s.status = "rejected"; n++; }
+    if (n) _log(session, "spot.reject_pending", null, null, n);
+    return n;
+  }
+
+  // ------------------------------------------------------------------ bước 4–5: dựng bản điền, checklist, xuất
+  /** build(session, fs, doc, opts) -> { vals, missing, after:{part: xml}, placed:[{id, part_file, i, start, end}], models } */
+  function build(session, fs, doc, opts = {}) {
+    const st = Object.assign(settings(), opts);
+    const vals = values(session, fs, opts);
+    const ed = TX.fill_check.edits(doc.parts, session.spots, fs, vals);
+    const after = {}, placed = [], models = {};
+    const date = opts.date || new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    for (const part of doc.parts) {
+      const list = ed.byPart[part.name];
+      if (!list || !list.length) continue;
+      const r = TX.docx_xml.apply(part.model, list, { mode: st.mode, date, highlight: st.keep_highlight ? "green" : null,
+        stripYellow: st.strip_yellow });
+      after[part.name] = r.xml;
+      models[part.name] = TX.docx_xml.parse(r.xml);
+      for (const x of r.placed) placed.push(Object.assign({ part_file: part.name }, x));
+    }
+    const stage1 = { after: Object.assign({}, after), models: Object.assign({}, models), placed: placed.slice() };
+    // giai đoạn 2: nhân dòng bảng lặp (bảng sau trước để chỉ số bảng/dòng phía trên không đổi)
+    const rows = [];
+    const rowSpots = session.spots.filter((s) => s.kind === "row" && s.status === "accepted" && s.list)
+      .sort((a, b) => (a.part_file === b.part_file ? b.table - a.table || b.row - a.row : 0));
+    for (const sp of rowSpots) {
+      const part = doc.parts.find((p) => p.name === sp.part_file);
+      if (!part) continue;
+      const lf = _field(fs, sp.list);
+      const l = session.lists.find((x) => x.field === sp.list);
+      const skipped = !l || l.skipped || !l.approved;
+      const cols = new Map(((lf && lf.columns) || []).map((c) => [c.name, c]));
+      const records = skipped ? [] : l.rows.map((r) => {
+        const o = {};
+        for (const cm of sp.cells) {
+          if (!cm.col || cm.col === "#stt") continue;
+          const c = cols.get(cm.col);
+          o[cm.col] = c ? TX.fill_fields.format(c.type === "list" ? "text" : c.type, r.values[cm.col], "full") : String(r.values[cm.col] || "");
+        }
+        return o;
+      });
+      const m = models[part.name] || part.model;
+      const r = TX.docx_xml.fill_rows(m, { table: sp.table, row: sp.row, cells: sp.cells, records },
+        { mode: st.mode, date, highlight: st.keep_highlight ? "green" : null, stripYellow: st.strip_yellow });
+      if (r.n) { after[part.name] = r.xml; models[part.name] = TX.docx_xml.parse(r.xml); }
+      rows.push({ id: sp.id, part_file: part.name, table: sp.table, row: sp.row, list: sp.list, cells: _clone(sp.cells),
+        records, n: r.n, rowParas: r.rowParas, firstPara: r.firstPara, mode: st.mode, skipped });
+    }
+    // chỉ số đoạn giai đoạn 1 -> file cuối
+    const added = (x) => (x.n ? (x.mode === "direct" ? x.n - 1 : x.n) * x.rowParas : 0);
+    const mapPara = (pn, i) => i + rows.filter((x) => x.part_file === pn && x.firstPara + x.rowParas - 1 < i).reduce((a, x) => a + added(x), 0);
+    const placedFinal = placed.map((x) => Object.assign({}, x, { i: mapPara(x.part_file, x.i) }));
+    return { vals, missing: ed.missing, after, placed: placedFinal, models, mode: st.mode, stage1, rows, mapPara };
+  }
+
+  /** Entry zip khác byte giữa 2 file (so nội dung đã giải nén). */
+  async function changedEntries(a, b) {
+    const [za, zb] = await Promise.all([globalThis.JSZip.loadAsync(a), globalThis.JSZip.loadAsync(b)]);
+    const names = new Set([...Object.keys(za.files), ...Object.keys(zb.files)]);
+    const out = [];
+    for (const n of names) {
+      const fa = za.file(n), fb = zb.file(n);
+      if (!fa || !fb) { if (!(za.files[n] && za.files[n].dir && zb.files[n] && zb.files[n].dir)) out.push(n); continue; }
+      const [x, y] = await Promise.all([fa.async("uint8array"), fb.async("uint8array")]);
+      if (x.length !== y.length || x.some((v, i) => v !== y[i])) out.push(n);
+    }
+    return out;
+  }
+
+  /** Dựng file + chạy checklist. -> { list, bytes, built }. Ghi session.checklist. */
+  async function check(session, fs, doc, opts = {}) {
+    const built = build(session, fs, doc, opts);
+    const bytes = await TX.docx.save(doc, built.after);
+    const changed = await changedEntries(doc.bytes, bytes);
+    const list = TX.fill_check.run({ fieldset: fs, session, parts: doc.parts, after: built.stage1.after, placed: built.stage1.placed,
+      final: built.after, rows: built.rows, changed_entries: changed, today: opts.today || _today(), lists: listRows(session) });
+    session.checklist = list.map((c) => ({ id: c.id, label: c.label, level: c.level, block: c.block,
+      items: c.items.map((x) => Object.assign({}, x)) }));
+    session.updated_at = now();
+    return { list, bytes, built };
+  }
+
+  const _stamp = (d = new Date()) => {
+    const p = (x) => String(x).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  };
+  /** Tên file xuất: <tên mẫu>_dienmau_YYYYMMDD_HHMMSS.<ext> */
+  function outName(templateName, ext, d) {
+    return `${String(templateName || "mau").replace(/\.(docx|docm|doc)$/i, "")}_dienmau_${_stamp(d)}.${ext}`;
+  }
+
+  /** Ghi nhận đã xuất: S4 -> S5 -> S6. */
+  function markExported(session, fs, out) {
+    if (session.state === "S4") advance(session, fs);
+    session.output = { name: out.name, sha256: out.sha256, mode: out.mode, at: now() };
+    _log(session, "export", out.sha256, null, out.name);
+    if (session.state === "S5") advance(session, fs);
+  }
+
+  const LOG_SCHEMA = "toolexcel.fill-log/1";
+  /** File log JSON (spec §7). Không chứa API key / bảng mã che. */
+  async function makeLog(session, fs, doc, built) {
+    const enc = new TextEncoder();
+    const fsHash = await TX.docx.sha256(enc.encode(JSON.stringify(fs)));
+    const written = {};
+    if (built) {
+      for (const x of built.stage1.placed) {
+        const m = built.stage1.models[x.part_file];
+        if (m && m.paragraphs[x.i]) written[x.id] = m.paragraphs[x.i].text.slice(x.start, x.end);
+      }
+    }
+    return {
+      schema: LOG_SCHEMA, app_version: TX.VERSION, created_at: now(), state: session.state,
+      template: { name: session.template.name, sha256: session.template.sha256, paragraphs: doc ? doc.paraCount : null,
+        doc: session.template.doc || null, gate_items: session.template.gate_items || [] },
+      lists: _clone(session.lists), pdfs: _clone(session.pdfs),
+      fieldset: Object.assign({ hash: fsHash }, _clone(fs)),
+      values: _clone(session.values),
+      spots: session.spots.map((s) => Object.assign(_clone(s), s.id in written ? { value_written: written[s.id] } : {})),
+      ai_calls: [], checklist: _clone(session.checklist), output: _clone(session.output), decisions: _clone(session.decisions),
+      force_export: !!session.force_export,
+    };
+  }
+
+  /** Mở lại phiên từ log + đúng file Word (sha256 khớp). -> { session, fieldset } */
+  function loadLog(log, doc) {
+    if (!log || log.schema !== LOG_SCHEMA) throw new Error("Đây không phải file log Điền mẫu của ToolExcel.");
+    if (!doc || log.template.sha256 !== doc.sha256) throw new Error("File Word không khớp với log (sha256 khác) — chọn đúng file mẫu đã dùng.");
+    const fsLog = Object.assign({}, log.fieldset);
+    delete fsLog.hash;
+    const s = newSession(fsLog.id);
+    s.state = STATES.includes(log.state) ? log.state : "S0";
+    s.template = Object.assign({ confirmed: true, size: doc.size, application: doc.application }, _clone(log.template));
+    delete s.template.paragraphs;
+    s.pdfs = _clone(log.pdfs || []);
+    s.lists = _clone(log.lists || []);
+    s.values = _clone(log.values || {});
+    s.spots = (log.spots || []).map((x) => { const c = _clone(x); delete c.value_written; return c; });
+    s.checklist = _clone(log.checklist || null);
+    s.output = _clone(log.output || null);
+    s.decisions = _clone(log.decisions || []);
+    if (log.force_export) s.force_export = true;
+    _log(s, "log.load", log.created_at, null, null);
+    return { session: s, fieldset: fieldset(fsLog.id) || fsLog };
+  }
+
+  TX.fill = {
+    SCHEMA, LOG_SCHEMA, STATES, LIMITS, newSession, can_advance, advance, back, back_loss, check_limits,
+    saveSession, loadSession, clearSession, fieldsets, fieldset, guess_profile, pdf_info, _b64, _unb64,
+    savedValues, setSavedValues, settings, saveSettings, saveFieldset, deleteFieldset, isPreset, isCustom,
+    prefill, setValue, confirmValues, skipList, values, listRows, listConfig, saveListConfig, sheetGrid, loadList, approveList,
+    startSpots, rowSpot, rowColumns, setSpot, addSpot, rejectPending,
+    build, changedEntries, check, outName, markExported, makeLog, loadLog,
+  };
+})(globalThis.TX);

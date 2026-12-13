@@ -18,11 +18,18 @@
     "src/core/matcher.js",
     "src/core/master_store.js",
     "src/core/master_normalizer.js",
-    "src/core/alias_store.js"
+    "src/core/alias_store.js",
+    "src/core/fill_fields.js",
+    "src/core/docx_xml.js",
+    "src/core/cfb_doc.js",
+    "src/core/fill_spots.js",
+    "src/core/fill_list.js",
+    "src/core/fill_check.js"
   ],
   "app": [
     "data/seed.js",
     "data/export_template.js",
+    "data/fill_presets.js",
     "src/app/xlsx_safe.js",
     "src/app/excel_reader.js",
     "src/app/master_importer.js",
@@ -30,6 +37,8 @@
     "src/app/store.js",
     "src/app/pipeline.js",
     "src/app/pdf.js",
+    "src/app/docx.js",
+    "src/app/fill_app.js",
     "src/app/app.js"
   ],
   "ui": [
@@ -39,6 +48,7 @@
     "src/ui/tab_master.js",
     "src/ui/tab_settings.js",
     "src/ui/tab_pdf.js",
+    "src/ui/tab_fill.js",
     "src/ui/main.js"
   ],
   "css": [

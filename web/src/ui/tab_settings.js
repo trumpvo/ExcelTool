@@ -1,6 +1,7 @@
 /* Tab Cấu hình — chỉ để XEM (người dùng chốt 2026-11-24):
  *   1) Các lần chạy gần đây
  *   2) Quy tắc đặc thù: tóm tắt bằng văn bản, chỉ đọc (không hiện/sửa special_rules.json)
+ *   3) Điền mẫu (spec SPEC_DIEN_MAU.md §10.2, §20.3): thông tin cố định Bên B + bộ trường (xuất/nhập/sửa JSON) — sửa được.
  * Các mục khác (cách lưu file, sao lưu/khôi phục, master gốc, phiên bản…) không hiện trên giao diện.
  * TX.app vẫn giữ các hàm đó.
  */
@@ -50,11 +51,107 @@
       const s = card("Quy tắc đặc thù", "Chỉ để đọc. Quy tắc đi kèm công cụ; muốn thay đổi hãy liên hệ người quản lý công cụ.");
       this.rulesBox = s.body;
       col.appendChild(s.card);
+
+      if (TX.fill) {
+        const f = card("Điền mẫu", "Thông tin cố định tự điền vào mọi hợp đồng, và bộ trường dùng ở tab Điền mẫu. Có trong file sao lưu.");
+        this.fillBox = f.body;
+        f.card.classList.add("settings-fill");
+        col.appendChild(f.card);
+      }
     }
 
     refresh() {
       this._fillHistory();
       this._fillRules();
+      if (this.fillBox) this._fillFill();
+    }
+
+    // ---------------------------------------------------------------- Điền mẫu
+    _fillFill() {
+      const box = this.fillBox;
+      D.clear(box);
+      // --- thông tin cố định (nguồn saved), gộp theo tên trường của mọi bộ trường
+      const byName = new Map();
+      for (const fs of TX.fill.fieldsets()) for (const f of fs.fields || []) if (f.source === "saved" && !byName.has(f.name)) byName.set(f.name, f);
+      const saved = TX.fill.savedValues();
+      box.append(el("div", { class: "subtitle", text: "Thông tin nhà thầu (Bên B)" }));
+      const form = el("div", { class: "fill-saved" });
+      const inputs = new Map();
+      for (const f of byName.values()) {
+        const inp = el("input", { type: "text", value: saved[f.name] || "", placeholder: f.required ? "bắt buộc" : "không bắt buộc" });
+        const msg = el("div", { class: "fv-err" });
+        inputs.set(f.name, { inp, msg, f });
+        form.append(el("label", { class: "fill-saved-lbl", text: f.label }), el("div", null, inp, msg));
+      }
+      const save = D.button("Lưu thông tin Bên B", () => D.guard(save, "Không lưu được", async () => {
+        const vals = {};
+        let bad = 0;
+        for (const [name, x] of inputs) {
+          x.msg.textContent = "";
+          const v = x.inp.value.trim();
+          if (!v) continue;
+          const errs = TX.fill_fields.validate(Object.assign({}, x.f, { required: false }), v).filter((e) => e.level === "error");
+          if (errs.length) { x.msg.textContent = errs[0].msg; bad++; continue; }
+          vals[name] = v;
+        }
+        if (bad) throw new Error(`${bad} ô sai định dạng — sửa rồi lưu lại.`);
+        await TX.fill.setSavedValues(vals);
+        D.toast("Đã lưu thông tin Bên B.");
+      }), "primary");
+      box.append(form, el("div", { class: "row" }, save,
+        el("span", { class: "muted small", text: "Giá trị này được đổ sẵn ở bước 2 (vẫn cần bấm xác nhận mỗi lần)." })));
+
+      // --- bộ trường
+      box.append(el("div", { class: "subtitle", text: "Bộ trường" }));
+      const rows = el("div", { class: "fill-fs-list" });
+      for (const fs of TX.fill.fieldsets()) {
+        const custom = TX.fill.isCustom(fs.id), preset = TX.fill.isPreset(fs.id);
+        const kind = custom ? (preset ? "đã sửa từ bộ có sẵn" : "của bạn") : "có sẵn";
+        const exp = D.button("Xuất JSON", () => D.downloadBlob(`bo_truong_${fs.id}.json`,
+          new Blob([JSON.stringify(fs, null, 2)], { type: "application/json" })), "soft");
+        const edit = D.button("Sửa JSON…", () => this._editFieldset(fs), "soft");
+        const del = custom ? D.button(preset ? "Về bản có sẵn" : "Xoá", () => D.guard(del, "Không xoá được", async () => {
+          if (!(await D.confirm("Xoá bộ trường?", preset ? `Bỏ bản đã sửa của "${fs.name}", dùng lại bản có sẵn?` : `Xoá bộ trường "${fs.name}"?`))) return;
+          await TX.fill.deleteFieldset(fs.id);
+          this._fillFill();
+        }), "danger") : null;
+        rows.append(el("div", { class: "fill-fs-row" },
+          el("div", { class: "grow" }, el("b", { text: fs.name }),
+            el("div", { class: "muted small", text: `${fs.id} · ${(fs.fields || []).length} trường · ${(fs.profiles || []).length} loại giấy tờ PDF · ${kind}` })),
+          exp, edit, del));
+      }
+      const imp = D.iconButton("folder", "Nhập bộ trường từ JSON…", () => D.guard(imp, "Không nhập được", async () => {
+        const file = await D.pickFile(".json,application/json");
+        if (!file) return;
+        let obj;
+        try { obj = JSON.parse(await file.text()); } catch (e) { throw new Error("File không phải JSON hợp lệ."); }
+        const list = Array.isArray(obj && obj.fieldsets) ? obj.fieldsets : [obj];
+        for (const fs of list) await TX.fill.saveFieldset(fs);
+        D.toast(`Đã nhập ${list.length} bộ trường.`);
+        this._fillFill();
+      }), "soft");
+      box.append(rows, el("div", { class: "row" }, imp));
+    }
+
+    async _editFieldset(fs) {
+      const ta = el("textarea", { class: "fill-json", spellcheck: "false" });
+      ta.value = JSON.stringify(fs, null, 2);
+      const msg = el("div", { class: "fv-err" });
+      const content = el("div", { class: "fill-dlg fill-dlg-wide" },
+        el("div", { class: "muted small", text: "Sửa trường (name, label, type, source, required, description, derive…), hồ sơ PDF (profiles) và quy tắc. Lưu = bản của bạn, thay bản có sẵn cùng id." }),
+        ta, msg);
+      for (;;) {
+        const ok = await D.dialog({ title: `Sửa bộ trường — ${fs.name}`, content,
+          buttons: [{ label: "Huỷ", value: false, cancel: true }, { label: "Lưu", value: true, kind: "primary" }] });
+        if (!ok) return;
+        try {
+          const obj = JSON.parse(ta.value);
+          await TX.fill.saveFieldset(obj);
+          D.toast("Đã lưu bộ trường.");
+          this._fillFill();
+          return;
+        } catch (e) { msg.textContent = e instanceof SyntaxError ? "JSON sai cú pháp: " + e.message : D.errText(e); }
+      }
     }
 
     _fillHistory() {

@@ -19,9 +19,22 @@ Không agent nào được commit git. Chỉ người điều phối commit.
 - Thư viện (đã có trong `web/vendor/`, KHÔNG thêm thư viện khác, KHÔNG tải gì từ mạng):
   `decimal.js` 10.4.3 (→ `TX.Decimal`, đã cấu hình prec 28, ROUND_HALF_EVEN như Python),
   `xlsx` (SheetJS CE 0.20.3, global `XLSX`) để **đọc** Excel,
-  `exceljs` 4.4.0 (global `ExcelJS`) để **ghi** Excel có định dạng, `jszip` 3.10.1 (global `JSZip`).
+  `exceljs` 4.4.0 (global `ExcelJS`) để **ghi** Excel có định dạng, `jszip` 3.10.1 (global `JSZip`),
+  PDF.js (global `pdfjsLib`, tab SearchPDF, đóng gói bằng `web/tools/make_pdfjs.mjs`).
 - Lõi (`src/core`) phải **đồng bộ** (không async) và chạy được trong Node (để test) lẫn trình duyệt.
   Không dùng `window`, `document`, `crypto.subtle` trong lõi.
+
+### 1a. Ngoại lệ cho tab "Điền mẫu" (chốt 2026-12-13, spec `web/SPEC_DIEN_MAU.md`, `specs/001-dien-mau/`)
+
+- **AI tắt mặc định.** Tắt AI thì tool vẫn **không gọi mạng** (có test kiểm). Chỉ khi user bật AI ở Cấu hình và
+  bấm Gửi mới gọi đúng 2 host: `api.anthropic.com`, `generativelanguage.googleapis.com`.
+- Thêm 2 thư viện (cài vào `.tools/npm` **sau khi user cho phép**, đóng gói IIFE bằng `web/tools/make_ai_sdk.mjs`):
+  `@anthropic-ai/sdk` (global `AnthropicSDK`), `@google/genai` (global `GoogleGenAI`). Chỉ được dùng trong
+  `web/src/app/ai_claude.js`, `ai_gemini.js`; module khác gọi qua `TX.ai`.
+- AI **không bao giờ** trả giá trị để điền; văn bản Word gửi đi đã che (`TX.fill_mask`). API key không vào log,
+  không vào file sao lưu, không in ra console.
+- Lõi điền mẫu (`fill_*.js`, `docx_xml.js`, `cfb_doc.js`) vẫn đồng bộ, không DOM, không DOMParser (để ghi lại
+  `.docx` giữ nguyên byte và chạy được trong Node).
 
 ## 2. Bố cục và chủ sở hữu file
 
@@ -31,6 +44,7 @@ Không agent nào được commit git. Chỉ người điều phối commit.
 | **core-match** | `web/src/core/special_rules.js`, `matcher.js`, `master_store.js`, `master_normalizer.js`, `alias_store.js` | `special_rules.py`, `matcher.py`, `master_store.py`, `master_normalizer.py`, `alias_store.py` |
 | **app** | `web/src/app/*.js`, `web/tests/app*.cjs`, `web/tools/app_*` | `excel_reader.py`, `xlsx_safe.py`, `master_importer.py`, `exporter.py`, `pipeline.py`, `settings.py`, phần truy vấn của `ui/tab_master.py` |
 | **ui** | `web/src/ui/*` (gồm `shell.html`, `styles.css`), `web/tests/ui*`, `web/tools/ui_*` | `src/ui/*.py` |
+| **fill** (tab Điền mẫu, không có bản Python) | `web/src/core/fill_*.js`, `docx_xml.js`, `cfb_doc.js`; `web/src/app/docx.js`, `fill_app.js`, `ai*.js`, hàm `capture_page1` trong `pdf.js`; `web/src/ui/tab_fill.js` + mục AI/Điền mẫu trong `tab_settings.js`; `web/data/fill_presets.js`; `web/tests/docx_*`, `fill_*`; `web/tools/make_test_docx.mjs`, `make_ai_sdk.mjs`, `ai_probe.mjs` | — (nguồn sự thật: `web/SPEC_DIEN_MAU.md`) |
 
 Người điều phối đã viết sẵn (chỉ đọc, cần đổi thì ghi `web/NOTES/`): `web/src/core/ns.js` (TX.Decimal, TX.py),
 `web/src/core/models.js`, `web/src/manifest.json`, `web/build.mjs`, `web/tests/load.cjs`,
@@ -195,5 +209,8 @@ Chỉ giao diện sáng; màu và nhãn trạng thái lấy từ `src/ui/style.p
    Export Excel và Export theo template.
 2. **Master data** (`tab_master.py`): chọn file + sheet + 4 cột + dòng bắt đầu → Nạp/cập nhật (hỏi xác nhận,
    log kết quả, dòng bị loại); số sản phẩm + lần nạp; sức khoẻ bóc tách; tìm kiếm theo hoạt chất & hàm lượng.
-3. **Cấu hình** (`tab_settings.py`): KHÔNG còn AI. Thay bằng: cách lưu file xuất (hỏi nơi lưu / tải về),
+3. **Cấu hình** (`tab_settings.py`): KHÔNG còn AI của tab Đối chiếu (mục AI mới chỉ phục vụ tab Điền mẫu, §1a). Thay bằng: cách lưu file xuất (hỏi nơi lưu / tải về),
    sao lưu & khôi phục dữ liệu, khôi phục master gốc, xem/nạp special_rules.json, phiên bản & nơi lưu dữ liệu.
+
+Tab chỉ có ở bản HTML (không theo Python): **SearchPDF** (`tab_pdf.js`) và **Điền mẫu** (`tab_fill.js`,
+spec `web/SPEC_DIEN_MAU.md`, plan + task `specs/001-dien-mau/`).

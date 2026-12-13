@@ -56,6 +56,16 @@
           f.kind === "scan" ? "Ảnh scan (không có chữ)" : f.kind === "tcvn3" ? "TCVN3 → Unicode" : "Unicode"));
       return;
     }
+    if (state.current === "fill" && state.tabs.fill) {
+      const f = state.tabs.fill.fileInfo();
+      if (!f) { sb.append(pill("sb-pdf sb-muted", D.icon("file"), "Chưa chọn file Word mẫu", "")); return; }
+      sb.append(
+        pill("sb-pdf sb-name", D.icon("file"), "Mẫu:", f.name),
+        pill("sb-pdf", D.icon("pdf"), "PDF:", String(f.pdfs)),
+        pill("sb-pdf", D.icon("search"), "Chỗ có thể cần điền:", String(f.spots)),
+        pill("sb-pdf sb-muted", D.icon("shield"), "AI:", "tắt"));
+      return;
+    }
     sb.append(
       pill("sb-master", D.icon("database"), "Master:", `${i.productCount || 0} sản phẩm`),
       pill("sb-alias", D.icon("check"), "Cặp tên đã duyệt:", String(i.aliasCount || 0)),
@@ -75,6 +85,7 @@
     if (name === "master") state.tabs.master.refresh();
     if (name === "settings") state.tabs.settings.refresh();
     if (name === "pdf") state.tabs.pdf.onShow();
+    if (name === "fill") state.tabs.fill.onShow();
     if (name === "compare") state.tabs.compare.table.vt.layout();
     if (name === "master") state.tabs.master.vt.layout();
     statusBar();
@@ -105,7 +116,7 @@
     if (disc && !disc.firstChild) disc.appendChild(D.icon("shield"));
     const logo = document.querySelector(".brand-logo");
     if (logo && !logo.firstChild) logo.appendChild(D.icon("excel"));
-    const TAB_ICON = { compare: "scale", master: "database", pdf: "file", settings: "gear" };
+    const TAB_ICON = { compare: "scale", master: "database", pdf: "file", fill: "pen", settings: "gear" };
     document.querySelectorAll(".tabs .tab").forEach((b) => {
       if (TAB_ICON[b.dataset.tab] && !b.querySelector("svg")) b.prepend(D.icon(TAB_ICON[b.dataset.tab]));
     });
@@ -129,6 +140,7 @@
       state.tabs.master = new UI.MasterTab(document.getElementById("pane-master"));
       state.tabs.settings = new UI.SettingsTab(document.getElementById("pane-settings"));
       state.tabs.pdf = new UI.PdfTab(document.getElementById("pane-pdf"));
+      state.tabs.fill = new UI.FillTab(document.getElementById("pane-fill"));
     } catch (e) {
       console.error(e);
       setLoading("Lỗi dựng giao diện.");
@@ -144,7 +156,9 @@
     });
     UI.bus.on("run-done", statusBar);
     UI.bus.on("pdf-changed", statusBar);
-    Object.assign(UI.debug, state.tabs.compare.debugApi(), state.tabs.master.debugApi(), state.tabs.pdf.debugApi(), {
+    UI.bus.on("fill-changed", statusBar);
+    Object.assign(UI.debug, state.tabs.compare.debugApi(), state.tabs.master.debugApi(), state.tabs.pdf.debugApi(),
+      state.tabs.fill.debugApi(), {
       tab: switchTab,
       settings: state.tabs.settings,
       ready: true,

@@ -255,6 +255,152 @@ def check_pdf_tab(js, shot=lambda _n: None) -> list:
     return fails
 
 
+def check_fill_tab(js, shot, b64) -> list:
+    """Bước 1 tab Điền mẫu: .doc -> hướng dẫn Save As; .docx -> bảng kiểm; xác nhận -> Tiếp mở; PDF đoán hồ sơ.
+    Fixture: web/tests/fixtures/docx (tự tạo). Mẫu thật web/golden/local/dien_mau nếu có (chỉ chụp ảnh, không in nội dung)."""
+    fails = []
+    fx = WEB / "tests" / "fixtures" / "docx"
+    load = lambda kind, path: js(f"await TX.ui.debug.fillLoad{kind}({json.dumps(path.name)}, __ab({json.dumps(b64(str(path)))})); return true;", 60)
+    st = lambda: js("return TX.ui.debug.fillState();")
+    load("Word", fx / "gate.doc")
+    s = st()
+    if not s["waitDocx"] or not js("return !!document.querySelector('#pane-fill .fill-guide');"):
+        fails.append(f"chọn .doc phải hiện hướng dẫn Save As: {s}")
+    shot("17a_fill_doc_guide")
+    load("Word", fx / "gate.docx")
+    s = st()
+    print("điền mẫu sau .docx:", s)
+    if s["gate"] != [["readable", "ok"], ["word_app", "ok"], ["same_text", "ok"], ["tables", "ok"], ["fonts", "ok"], ["compat", "info"]]:
+        fails.append("bảng kiểm gate.docx vs gate.doc phải đạt hết")
+    if s["next"]:
+        fails.append("chưa xác nhận mà nút Tiếp đã mở")
+    js("await TX.ui.debug.fillConfirm(); return true;")
+    load("Pdf", WEB / "tests" / "fixtures" / "unicode.pdf")
+    s = st()
+    if not s["next"] or s["pdfs"] != [["unicode.pdf", 6, None]]:
+        fails.append(f"sau xác nhận: Tiếp phải mở, PDF có 6 trang: {s}")
+    if not js("return document.querySelectorAll('#pane-fill .docv .spot-red').length > 0;"):
+        fails.append("bản xem trước phải tô các chỗ quét được")
+    shot("17b_fill_gate_ok")
+    real = WEB / "golden" / "local" / "dien_mau"
+    if (real / "mau.docx").exists():
+        js("TX.ui.debug.fillTab.session.template.confirmed = false; return true;")
+        js("window.__cf = TX.ui.dom.confirm; TX.ui.dom.confirm = async () => true; return true;")
+        load("Word", real / "mau.doc")
+        load("Word", real / "mau.docx")
+        for n in ["qd_phe_duyet.pdf", "thu_chap_thuan.pdf"]:
+            load("Pdf", real / n)
+        js("TX.ui.dom.confirm = window.__cf; return true;")
+        s = st()
+        print("mẫu thật:", {k: s[k] for k in ("gate", "spots", "rows")}, [p[2] for p in s["pdfs"]])
+        if any(l == "error" for _, l in s["gate"]):
+            fails.append("mẫu thật .docx (Word lưu) không được có Lỗi ở bảng kiểm")
+        shot("17c_fill_real")
+        js("document.querySelector('#pane-fill .fill-preview').scrollIntoView(); return true;")
+        shot("17d_fill_real_preview")
+    return fails
+
+
+def check_fill_flow(js, shot, b64, wait) -> list:
+    """Bước 2–5 trên fixture placeholders.docx (AI tắt): nhập giá trị -> gán chỗ -> duyệt -> checklist -> file xuất đọc lại được.
+    Mẫu thật (nếu có): chụp bước 3 với 42 chỗ quét (ảnh chỉ lưu ở máy, không in nội dung)."""
+    fails = []
+    fx = WEB / "tests" / "fixtures" / "docx"
+    load = lambda kind, path: js(f"await TX.ui.debug.fillLoad{kind}({json.dumps(path.name)}, __ab({json.dumps(b64(str(path)))})); return true;", 60)
+    st = lambda: js("return TX.ui.debug.fillState();")
+    js("window.__cf = TX.ui.dom.confirm; TX.ui.dom.confirm = async () => true; return true;")
+    load("Word", fx / "placeholders.docx")
+    js("await TX.ui.debug.fillConfirm(); await TX.ui.debug.fillNext(); return true;")
+    sample = {"date": "01/12/2026", "money": "1000000", "number": "1", "mst": "0100109106", "phone": "0901234567",
+              "email": "a@b.vn"}
+    fields = js("return TX.ui.debug.fillTab.fs.fields.map(f => [f.name, f.type, f.source, !!f.required, f.fill !== false]);")
+    for name, typ, src, req, fill in fields:
+        if typ == "list":
+            js(f"TX.ui.debug.fillSkipList({json.dumps(name)}); return true;")
+        elif src != "derived" and req and fill:
+            js(f"TX.ui.debug.fillSetValue({json.dumps(name)}, {json.dumps(sample.get(typ, 'Mẫu ' + name))}); return true;")
+    js("TX.ui.debug.fillConfirmValues(); return true;")
+    s = st()
+    n_rows = js("return document.querySelectorAll('#pane-fill .fill-vtbl tbody tr[data-field]').length;")
+    shot("18a_fill_data")
+    if not s["next"] or n_rows < 10:
+        fails.append(f"bước 2: nhập đủ trường bắt buộc thì Tiếp phải mở (dòng={n_rows}): {s}")
+    js("await TX.ui.debug.fillNext(); return true;")
+    for sid, patch in [("c1", {"field": "qd_so"}), ("c5", {"status": "accepted"}), ("c6", {"field": "ben_b_ten"}),
+                       ("c7", {"field": "ben_b_dia_chi"}), ("c8", {"field": "ben_b_dien_thoai"}), ("c9", {"field": "ben_b_mst"})]:
+        js(f"TX.ui.debug.fillSpot({json.dumps(sid)}, {json.dumps(patch)}); return true;")
+    shot("18b_fill_spots")
+    nsp = js("return {items: document.querySelectorAll('#pane-fill .fsi').length, marks: document.querySelectorAll('#pane-fill .docv .spot').length};")
+    js("TX.ui.debug.fillRejectPending(); return true;")
+    s = st()
+    if not s["next"] or nsp["items"] < 10 or nsp["marks"] < 6:
+        fails.append(f"bước 3: danh sách + bản xem trước phải có chỗ điền, bỏ các chỗ còn chờ thì Tiếp mở: {nsp} {s}")
+    js("await TX.ui.debug.fillNext(); return true;")
+    rv = js("return {green: document.querySelectorAll('#pane-fill .docv .spot-green').length,"
+            " txt: document.querySelector('#pane-fill .docv [data-para=\"¶2\"]').textContent,"
+            " all: document.querySelector('#pane-fill .fill-toolbar .btn-primary').disabled};")
+    shot("18c_fill_review")
+    if rv["green"] < 5 or "Số: 1/HĐ-TEST" not in rv["txt"].replace("Mẫu qd_so", "1") and "Mẫu qd_so" not in rv["txt"]:
+        fails.append(f"bước 4: bản xem trước phải hiện giá trị đã điền, tô xanh: {rv}")
+    js("TX.ui.debug.fillReviewAll(); await TX.ui.debug.fillNext(); return true;")
+    for _ in range(40):
+        if js("return TX.ui.debug.fillCheck();"):
+            break
+        wait(150)
+    ck = js("return TX.ui.debug.fillCheck();")
+    print("checklist fixture:", ck)
+    shot("18d_fill_export")
+    if not ck or any(l == "error" and i in ("untouched", "xml", "consistent") for i, l, _ in ck):
+        fails.append(f"bước 5: checklist không được lỗi untouched/xml/consistent: {ck}")
+    ok_out = js("const a = TX.ui.debug.fillExportBytes(); if (!a) return null;"
+                "const d = await TX.docx.open(new Uint8Array(a), 'o.docx'); return d.parts[0].model.paragraphs[1].text;", 30)
+    if not ok_out or "Mẫu qd_so" not in ok_out:
+        fails.append(f"file xuất đọc lại phải có giá trị đã điền: {ok_out!r}")
+    real = WEB / "golden" / "local" / "dien_mau"
+    if (real / "mau.docx").exists() and (real / "ds_thuoc.xlsx").exists():
+        # mẫu thật + Excel thật: bảng Phụ lục (chỉ in số đếm, không in nội dung)
+        js("await TX.fill.clearSession(); TX.ui.debug.fillTab.session = TX.fill.newSession('hd_thuoc_ttms'); TX.ui.debug.fillGo(0); return true;")
+        load("Word", real / "mau.docx")
+        js("await TX.ui.debug.fillConfirm(); await TX.ui.debug.fillNext(); return true;")
+        for name, typ, src, req, fill in fields:
+            if typ != "list" and src != "derived" and req and fill:
+                js(f"TX.ui.debug.fillSetValue({json.dumps(name)}, {json.dumps(sample.get(typ, 'Mẫu ' + name))}); return true;")
+        js("TX.ui.debug.fillConfirmValues(); return true;")
+        js(f"await TX.ui.debug.fillLoadExcel('ds_thuoc.xlsx', __ab({json.dumps(b64(str(real / 'ds_thuoc.xlsx')))})); return true;", 60)
+        js("TX.ui.debug.fillList('ds_thuoc', {filters: []}); return true;", 60)
+        kcb = js("return TX.ui.debug.fillTab.session.lists[0].rows[0].values.ma_kcb;")
+        js(f"TX.ui.debug.fillSetValue('ma_kcb', {json.dumps(kcb)}); TX.ui.debug.fillList('ds_thuoc', {{filters: undefined}}); return true;", 60)
+        ls = js("return TX.ui.debug.fillLists();")
+        print("Excel thật:", [{k: v for k, v in x.items() if k != "map"} for x in ls], "cột đoán:", sorted((ls[0]["map"] or {}).keys()))
+        js("document.querySelector('#pane-fill .fill-list').scrollIntoView(); return true;")
+        shot("18e_fill_real_excel")
+        js("TX.ui.debug.fillApproveList('ds_thuoc'); await TX.ui.debug.fillNext(); return true;")
+        row = js("const s = TX.ui.debug.fillTab.session.spots.find(x => x.kind === 'row'); return s && {id: s.id, cells: s.cells.map(c => c.col)};")
+        print("mẫu thật bước 3, bảng lặp:", row)
+        if not row or row["cells"][:4] != ["#stt", "ten_thuoc", "hoat_chat", "nong_do"] or "qc_bc_dd" not in row["cells"]:
+            fails.append(f"bảng Phụ lục: ghép ô -> cột sai: {row}")
+        if row:
+            js(f"TX.ui.debug.fillSpot({json.dumps(row['id'])}, {{status: 'accepted'}}); TX.ui.debug.fillRejectPending(); return true;")
+            shot("18f_fill_real_rows")
+            js("await TX.ui.debug.fillNext(); return true;")
+            shot("18g_fill_real_review")
+            js("TX.ui.debug.fillReviewAll(); await TX.ui.debug.fillNext(); return true;")
+            for _ in range(80):
+                if js("return TX.ui.debug.fillCheck();"):
+                    break
+                wait(200)
+            ck = js("return TX.ui.debug.fillCheck();")
+            print("checklist mẫu thật + Excel:", ck)
+            shot("18h_fill_real_export")
+            nrows = js("const a = TX.ui.debug.fillExportBytes(); if (!a) return null; const d = await TX.docx.open(new Uint8Array(a), 'o.docx');"
+                       "return d.parts[0].model.tables[1].rows.length;", 60)
+            print("bảng T2 trong file xuất:", nrows, "dòng; danh sách:", ls[0]["n"])
+            if not ck or any(i in ("untouched", "xml", "table") and l == "error" for i, l, _ in ck) or nrows != ls[0]["n"] + 3:
+                fails.append(f"mẫu thật: bảng Phụ lục điền sai (dòng={nrows}, cần {ls[0]['n'] + 3} ở chế độ Track): {ck}")
+    js("TX.ui.dom.confirm = window.__cf; return true;")
+    return fails
+
+
 def _prep_qt_env(scratch: Path) -> None:
     import PySide6
     src = Path(PySide6.__file__).parent / "Qt" / "plugins" / "platforms"
@@ -569,18 +715,51 @@ def main() -> int:
         else:
             print("tab PDF: ✓")
 
+        # ---------------- Điền mẫu (khung P0) ----------------
+        js("TX.ui.debug.tab('fill'); return true;")
+        shot("17_fill")
+        fl = js("const r = document.getElementById('pane-fill');"
+                "const b = [...r.querySelectorAll('.fill-step')];"
+                "return {steps: b.map(x => x.textContent), locked: b.map(x => x.disabled),"
+                " next: r.querySelector('.fill-foot .btn-primary').disabled, st: TX.ui.debug.fillStep()};")
+        print("điền mẫu:", fl)
+        if len(fl["steps"]) != 5 or fl["locked"] != [False, True, True, True, True] or not fl["next"]:
+            ok = False
+            print("  ✗ tab Điền mẫu: cần 5 bước, chỉ bước 1 mở, nút Tiếp khoá")
+        fails_f = check_fill_tab(js, shot, b64)
+        if fails_f:
+            ok = False
+            for f in fails_f:
+                print("  ✗", f)
+        else:
+            print("tab Điền mẫu bước 1: ✓")
+        fails_f = check_fill_flow(js, shot, b64, wait)
+        if fails_f:
+            ok = False
+            for f in fails_f:
+                print("  ✗", f)
+        else:
+            print("tab Điền mẫu bước 2–5: ✓")
+
         # ---------------- cấu hình ----------------
         js("TX.ui.debug.tab('settings'); return true;")
         shot("14_settings")
         st_cfg = js("const r = document.getElementById('pane-settings');"
                     "return {titles: [...r.querySelectorAll('.settings-card > .title')].map(x => x.textContent),"
-                    " inputs: r.querySelectorAll('textarea, input, select, button').length,"
+                    " inputs: r.querySelectorAll('.settings-card:not(.settings-fill) :is(textarea, input, select, button)').length,"
+                    " fill: r.querySelectorAll('.settings-fill .fill-saved input').length,"
+                    " fs: r.querySelectorAll('.settings-fill .fill-fs-row').length,"
                     " special: r.querySelectorAll('.rules-table')[0] ? r.querySelectorAll('.rules-table')[0].querySelectorAll('tbody tr').length : 0,"
                     " hist: r.querySelectorAll('.hist-table:not(.rules-table) tbody tr').length};")
         print("cấu hình:", st_cfg)
-        if st_cfg["titles"] != ["Các lần chạy gần đây", "Quy tắc đặc thù"] or st_cfg["inputs"] or not st_cfg["special"] or not st_cfg["hist"]:
+        if st_cfg["titles"] != ["Các lần chạy gần đây", "Quy tắc đặc thù", "Điền mẫu"] or st_cfg["inputs"] or not st_cfg["special"] or not st_cfg["hist"]:
             ok = False
-            print("  ✗ tab Cấu hình không đúng thiết kế (2 mục, chỉ đọc, có bảng lịch sử + danh sách sản phẩm đặc thù)")
+            print("  ✗ tab Cấu hình không đúng thiết kế (2 mục chỉ đọc + mục Điền mẫu, có bảng lịch sử + danh sách sản phẩm đặc thù)")
+        if st_cfg["fill"] < 9 or st_cfg["fs"] < 1:
+            ok = False
+            print("  ✗ Cấu hình › Điền mẫu: cần 9 ô Bên B và danh sách bộ trường")
+        js("document.querySelector('#pane-settings .settings-fill').scrollIntoView(); return true;")
+        shot("14b_settings_fill")
         # các nút sao lưu/khôi phục/sửa quy tắc đã bỏ khỏi giao diện (2026-11-24) — TX.app vẫn có, test ở web/tests/app_store.test.cjs
         shot("15_settings_after")
     except Exception as e:  # noqa: BLE001
