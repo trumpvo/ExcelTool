@@ -22,6 +22,9 @@
     error: { icon: "x", text: "Lỗi", cls: "lv-err" },
     info: { icon: "info", text: "Thông tin", cls: "lv-info" },
   };
+  const CONF_VI = { high: "chắc", medium: "vừa", low: "không chắc" };
+  const FLAG_VI = { not_found: "không định vị được", ambiguous: "nhiều chỗ khớp", overlap: "chồng chỗ khác", unknown_field: "trường lạ",
+    in_textbox: "text box", type_mismatch: "kiểu lạ so với nhãn", loose: "khớp nới" };
   const REASON_VI = {
     total_cell: "ô tổng cộng dưới bảng lặp",
     paren: "(...)", guide: "chữ hướng dẫn [ … ]", dots: "dấu chấm / gạch dưới", blank_u: "gạch chân trống",
@@ -1059,10 +1062,13 @@
     _spotItem(sp, vals, ro) {
       const fields = this.fs.fields.filter((f) => f.fill !== false && f.type !== "list");
       const item = el("div", { class: "fsi", dataset: { spot: sp.id } });
-      const col = sp.status === "accepted" ? (sp.field || sp.action === "delete" ? "green" : "yellow") : "red";
+      const col = sp.status === "accepted" ? (sp.field || sp.action === "delete" ? "green" : "yellow") : sp.origin === "ai" ? sp.color : "red";
+      const why = sp.origin === "user" ? "user thêm" : sp.origin === "ai"
+        ? [`AI ${sp.rule || ""} · ${CONF_VI[sp.confidence] || ""}`, ...(sp.flags || []).map((f) => FLAG_VI[f] || f)].join(", ")
+        : (sp.reasons || []).map((r) => REASON_VI[r] || r).join(", ");
       item.append(el("div", { class: "fsi-head" }, el("span", { class: `spot spot-${col} fsi-id`, text: sp.id }),
         el("span", { class: "muted", text: sp.para }),
-        el("span", { class: "muted grow fsi-why", text: sp.origin === "user" ? "user thêm" : (sp.reasons || []).map((r) => REASON_VI[r] || r).join(", ") })));
+        el("span", { class: "muted grow fsi-why", text: why })));
       const before = (sp.before || "").slice(-24);
       item.append(el("div", { class: "fsi-quote" }, before.length === 24 ? "…" + before : before,
         el("mark", { text: sp.quote || "▮" })));
@@ -1089,7 +1095,8 @@
       if (sp.note) item.append(el("div", { class: "muted", text: sp.note }));
       if (!ro) {
         const btns = el("div", { class: "fsi-btns" });
-        if (sp.status !== "accepted") btns.append(D.button("Nhận", () => this._act(() => TX.fill.setSpot(this.session, this.fs, sp.id, { status: "accepted" })), "soft fv-mini"));
+        const lost = (sp.flags || []).some((f) => f === "not_found" || f === "ambiguous");
+        if (sp.status !== "accepted" && !lost) btns.append(D.button("Nhận", () => this._act(() => TX.fill.setSpot(this.session, this.fs, sp.id, { status: "accepted" })), "soft fv-mini"));
         if (sp.status !== "rejected") btns.append(D.button("Bỏ", () => this._act(() => TX.fill.setSpot(this.session, this.fs, sp.id, { status: "rejected" })), "soft fv-mini"));
         item.append(btns);
       }
@@ -1130,8 +1137,9 @@
     _renderSpots() {
       const S = this.session, ro = this._ro();
       const vals = TX.fill.values(S, this.fs);
-      const colorOf = (s) => s.status === "accepted" ? (s.field || s.action === "delete" ? "green" : "yellow") : "red";
-      const shown = S.spots.filter((s) => s.status !== "rejected" && s.kind !== "row").map((s) => Object.assign({}, s, { color: colorOf(s) }));
+      const colorOf = (s) => s.status === "accepted" ? (s.field || s.action === "delete" ? "green" : "yellow") : s.origin === "ai" ? s.color : "red";
+      const lost = (s) => (s.flags || []).some((f) => f === "not_found" || f === "ambiguous");     // AI trả nhưng không định vị được
+      const shown = S.spots.filter((s) => s.status !== "rejected" && s.kind !== "row" && !lost(s)).map((s) => Object.assign({}, s, { color: colorOf(s) }));
       const n = { pending: 0, accepted: 0, rejected: 0 };
       for (const s of S.spots) n[s.status]++;
       const docEl = renderDoc(this.doc, shown);
@@ -1141,6 +1149,17 @@
       const bar = el("div", { class: "fill-toolbar" },
         _chip(`${n.pending} chờ duyệt`, n.pending ? "st-err" : "st-muted"), _chip(`${n.accepted} nhận`, "st-ok"), _chip(`${n.rejected} bỏ`, "st-muted"));
       if (!ro) {
+        const ai = this._aiReady();
+        const fb = D.iconButton("search", "Tìm bằng AI…", () => this._locateDialog(), "soft");
+        fb.disabled = !ai.ok;
+        fb.title = ai.ok ? "Gửi văn bản mẫu ĐÃ CHE cho AI tìm chỗ điền (xem trước trước khi gửi)" : ai.why;
+        bar.append(fb);
+        const greens = S.spots.filter((x) => x.origin === "ai" && x.status === "pending" && x.color === "green");
+        if (greens.length) {
+          bar.append(D.button(`Nhận ${greens.length} chỗ xanh của AI`, () => this._act(() => {
+            for (const x of greens) TX.fill.setSpot(S, this.fs, x.id, { status: "accepted" });
+          }), "primary"));
+        }
         bar.append(D.iconButton("pen", "Thêm chỗ điền từ chữ đang bôi", () => this._addSpotFromSelection(preview), "soft"));
         const b = D.button(`Bỏ các chỗ còn chờ (${n.pending})`, async () => {
           if (await D.confirm("Bỏ các chỗ còn chờ?", `${n.pending} chỗ code quét thấy nhưng chưa nhận sẽ được đánh dấu "Bỏ" (không điền).`)) {
@@ -1168,8 +1187,63 @@
         for (const sp of items) box.append(this._spotItem(sp, vals, ro));
         list.append(box);
       }
+      if ((S.locate_unsure || []).length) {
+        const box = el("details", { class: "fill-grp" }, el("summary", { class: "fill-grp-h", text: `AI không chắc (${S.locate_unsure.length})` }));
+        for (const u of S.locate_unsure) box.append(el("div", { class: "fsi" }, el("span", { class: "muted", text: u.para + " " }), el("mark", { text: u.quote || "▮" }),
+          el("div", { class: "muted", text: u.reason || "" })));
+        list.append(box);
+      }
       this.body.append(bar, el("div", { class: "fill-split" }, preview, list));
       if (this.selSpot) requestAnimationFrame(() => this._selSpot(this.selSpot, "keep"));
+    }
+
+    // ---------------------------------------------------------------- bước 3: AI tìm chỗ điền (spec §5.2, §6.3; T055)
+    async _locateDialog() {
+      const S = this.session;
+      let req;
+      try { req = TX.fill.locateRequest(S, this.fs, this.doc); } catch (e) { await D.error("Không chuẩn bị được", D.errText(e)); return; }
+      TX.fill.markLocatePreviewed(S);
+      const text = req.chunks.map((c, k) => (req.chunks.length > 1 ? `===== PHẦN ${k + 1}/${req.chunks.length} =====\n` : "") + c.text).join("\n\n");
+      const pre = el("pre", { class: "fill-send-pre", text });
+      const find = el("input", { type: "search", placeholder: "Tìm trong văn bản sẽ gửi…" });
+      const cnt = el("span", { class: "muted small" });
+      find.addEventListener("input", () => {
+        const q = find.value.trim();
+        if (!q) { pre.textContent = text; cnt.textContent = ""; return; }
+        D.clear(pre);
+        const lo = text.toLowerCase(), ql = q.toLowerCase();
+        let pos = 0, n = 0, first = null;
+        for (let at = lo.indexOf(ql); at >= 0; at = lo.indexOf(ql, at + ql.length)) {
+          pre.append(text.slice(pos, at));
+          const m = el("mark", { text: text.slice(at, at + q.length) });
+          pre.append(m); first = first || m; n++; pos = at + q.length;
+        }
+        pre.append(text.slice(pos));
+        cnt.textContent = `${n} chỗ`;
+        if (first) first.scrollIntoView({ block: "center" });
+      });
+      const nCodes = Object.keys(req.map).length;
+      const chars = req.chunks.reduce((a, c) => a + c.chars, 0);
+      const st = TX.ai.settings();
+      const info = el("div", { class: "small" }, `Gửi tới ${TX.ai.adapters[st.provider].label} (${req.model}): ${chars.toLocaleString("vi-VN")} ký tự, ` +
+        `${req.chunks.length} phần, ${nCodes} chỗ đã che. ` + (req.est && req.est.usd != null ? `Ước ≤ ${req.est.usd.toFixed(4)} USD.` : "Chưa có giá model — không ước được chi phí."));
+      const content = el("div", { class: "fill-dlg fill-dlg-wide fill-send" }, info);
+      if (req.leaks.length) {
+        content.append(el("div", { class: "fv-err", text: `Còn ${req.leaks.length} chỗ có thể là dữ liệu nhạy cảm chưa được che — KHÔNG gửi:` }),
+          el("ul", null, ...req.leaks.slice(0, 20).map((l) => el("li", { text: `${l.type}: ${l.text}` }))));
+      } else content.append(el("div", { class: "muted small", text: "AI chỉ nhận văn bản đã che dưới đây và tên các trường — không nhận giá trị nào." }));
+      content.append(el("div", { class: "row" }, find, cnt), pre);
+      const buttons = [{ label: "Đóng", value: false, cancel: true }];
+      if (!req.leaks.length) buttons.push({ label: "Gửi", value: true, default: true, kind: "primary" });
+      if (!(await D.dialog({ title: "Văn bản sẽ gửi cho AI", content, buttons }))) { await this._save(); return; }
+      const b = D.busy("AI đang tìm chỗ điền…");
+      let r;
+      try { r = await TX.fill.locate(S, this.fs, this.doc); }
+      catch (e) { b.close(); await this._save(); this._render(); await D.error("AI chưa tìm được", D.errText(e) + "\n\nVẫn duyệt tiếp được bằng tay."); return; }
+      b.close();
+      await this._save();
+      this._render();
+      D.toast(`AI đề xuất ${r.added} chỗ (${r.red} đỏ)${r.rows ? `, ${r.rows} dòng mẫu bảng` : ""}${r.unsure ? `, ${r.unsure} chỗ không chắc` : ""}. Duyệt từng chỗ.`);
     }
 
     // ---------------------------------------------------------------- bảng lặp (bước 3–4)
@@ -1521,6 +1595,7 @@
         fillLoadWord: (name, ab) => this._loadWord(new Uint8Array(ab), name),
         fillLoadPdf: (name, ab) => this._loadPdf(new Uint8Array(ab), name),
         fillReadAll: () => this._readAll(this.session.pdfs.filter((r) => r.profile)),
+        fillLocate: () => this._locateDialog(),
         fillCaptures: () => this.session.pdfs.map((r) => ({ name: r.name, profile: r.profile, px: r.capture && r.capture.px, error: r.capture && r.capture.error,
           read: r.read && { ok: r.read.ok, error: r.read.error } })),
         fillConfirm: () => this._confirmWord(),

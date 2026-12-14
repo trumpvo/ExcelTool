@@ -365,7 +365,10 @@ def check_fill_ai(js, shot, b64, wait) -> list:
     fake = ("const V = {so:'99', kh:'QĐ-ABC', ngay:'29/10/2026', goi:'1', mh:'ABC.26.01', nt:'Công ty X', qd:'99', qdn:'29/10/2026',"
             " dc:null, dcn:null, tct:'1234'};"
             "window.__aiBodies = []; TX.ai._fetch = async (url, init) => { const b = JSON.parse(init.body); window.__aiBodies.push(b);"
-            " const out = {}; for (const k of Object.keys(b.output_config.format.schema.properties)) out[k] = k === '?' ? [] : (k in V ? V[k] : 'X');"
+            " const props = b.output_config.format.schema.properties; let out = {};"
+            " if (props.spots) out = {rows: [], unsure: [], spots: [{para: '¶2', quote: '(...)', before: 'Số: ', field: 'hd_so', part: 'full', action: 'replace', rule: 'R1', confidence: 'high'},"
+            "   {para: '¶3', quote: '……', before: '', field: 'hd_ngay_ky', part: 'd', action: 'replace', rule: 'R3', confidence: 'high'}]};"
+            " else for (const k of Object.keys(props)) out[k] = k === '?' ? [] : (k in V ? V[k] : 'X');"
             " if (b.output_config.format.schema.properties.so && b.system && /thỏa thuận|Thỏa thuận/.test(b.messages[0].content[1].text)) out.so = '05/2026-01';"
             " return new Response(JSON.stringify({id:'m', type:'message', role:'assistant', model:'claude-haiku-5-5', stop_reason:'end_turn',"
             " content:[{type:'text', text: JSON.stringify(out)}], usage:{input_tokens: 600, output_tokens: 40}}), {status: 200, headers: {'content-type':'application/json'}}); };")
@@ -386,6 +389,20 @@ def check_fill_ai(js, shot, b64, wait) -> list:
             fails.append(f"đọc PDF bằng AI (giả) sai: {r}")
         js("document.querySelector('#pane-fill .fill-vtbl').scrollIntoView(); return true;")
         shot("18j_fill_ai_values")
+        # bước 3: Tìm bằng AI (văn bản đã che, AI giả). Đẩy trạng thái sang S2 để mở bước 3 (giá trị không quan trọng ở đây).
+        loc = js("const T = TX.ui.debug.fillTab, S = T.session; S.state = 'S2'; S.spots = [];"
+                 "TX.fill.startSpots(S, TX.fill_spots.scan(T.doc.parts), T.fs, T.doc); T.go(2);"
+                 "const n0 = window.__aiBodies.length; await TX.ui.debug.fillLocate();"
+                 "const b = window.__aiBodies[n0]; const sent = b ? JSON.stringify(b) : '';"
+                 "const known = TX.fill.values(S, T.fs); const leaked = Object.entries(known).filter(([k, v]) => typeof v === 'string' && v.length >= 6 && sent.includes(v)).map(([k]) => k);"
+                 "const ai = S.spots.filter(x => x.origin === 'ai');"
+                 "return {sent: !!b, max: b && b.max_tokens, leaked, ai: ai.map(x => [x.para, x.color, x.flags.join('+')]),"
+                 " green: [...document.querySelectorAll('#pane-fill .fill-toolbar button')].some(x => /chỗ xanh của AI/.test(x.textContent)),"
+                 " calls: S.ai_calls.filter(c => c.kind === 'locate').length};")
+        print("bước 3 Tìm bằng AI (giả):", loc)
+        if not loc["sent"] or loc["max"] != 8000 or loc["leaked"] or len(loc["ai"]) != 2 or not loc["green"]:
+            fails.append(f"bước 3 Tìm bằng AI sai: {loc}")
+        shot("18k_fill_ai_locate")
     finally:
         js("TX.ui.dom.dialog = window.__dlg || TX.ui.dom.dialog; TX.ai._fetch = undefined; await TX.ai.setKey('claude', '');"
            "await TX.ai.saveSettings({enabled: false}); TX.ui.bus.emit('ai-changed'); return true;")

@@ -715,3 +715,10 @@ details.fill-grp > summary { cursor: pointer; }
 .fill-crop-h.h-n { top: -5px; } .fill-crop-h.h-s { bottom: -5px; }
 .fill-crop-h.h-e, .fill-crop-h.h-w { top: 50%; height: 36px; width: 8px; margin-top: -18px; cursor: ew-resize; }
 .fill-crop-h.h-e { right: -5px; } .fill-crop-h.h-w { left: -5px; }
+
+/* ---- bước 3: xem trước văn bản gửi AI (T055) ---- */
+.fill-send .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.fill-send input[type=search] { flex: 1; }
+.fill-send-pre { max-height: 52vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: #f8fafc;
+  border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px; margin: 0; }
+.fill-send-pre mark { background: #fde68a; }

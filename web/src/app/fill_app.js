@@ -543,6 +543,148 @@
     }
   }
 
+  // ------------------------------------------------------------------ bước 3: AI tìm chỗ điền (spec §6.3, §5; T055)
+  const LOCATE_SYSTEM = [
+    "Bạn đọc một mẫu hợp đồng / văn bản Word tiếng Việt đã gắn nhãn và tìm CHỖ CẦN ĐIỀN cho từng trường trong danh sách.",
+    "Mỗi dòng văn bản bắt đầu bằng mã đoạn [¶n] (bảng: [Tt.rr] rồi các ô cách nhau ‖, mỗi ô có [¶n]).",
+    "Nhãn ⟦hl⟧…⟦/hl⟧ = chữ tô nền, ⟦red⟧ = chữ màu, ⟦u⟧ = gạch chân trống, ⟦empty⟧ = ô trống. <LOAI_n> là dữ liệu đã che — chép nguyên mã.",
+    "Bạn KHÔNG biết giá trị các trường và KHÔNG được trả giá trị: chỉ chỉ ra vị trí và tên trường.",
+    "spots: para = mã đoạn; quote = đúng phần chữ sẽ bị thay (chép nguyên văn từ dòng đó, không gồm nhãn ⟦⟧), rỗng nếu chèn sau nhãn;",
+    "before = tối đa 30 ký tự ngay trước quote (chép nguyên văn); field = tên trường; part = phần của giá trị (full nếu không rõ);",
+    "action = replace | insert_after (chèn sau nhãn, quote rỗng) | delete (xoá chữ hướng dẫn, field rỗng); rule = mã quy tắc; confidence = high|medium|low.",
+    "rows: dòng mẫu của bảng lặp (table \"T2\", row số, list = tên trường danh sách, cells = [{c: số ô, col: tên cột hoặc #stt}]).",
+    "unsure: chỗ có vẻ cần điền nhưng không có trường phù hợp.",
+    "Chỉ trả JSON. Không giải thích.",
+  ].join("\n");
+
+  const LOCATE_SCHEMA = {
+    type: "object", additionalProperties: false, required: ["rows", "spots", "unsure"],
+    properties: {
+      rows: { type: "array", items: { type: "object", additionalProperties: false, required: ["table", "row", "list", "cells"],
+        properties: { table: { type: "string" }, row: { type: "integer" }, list: { type: "string" },
+          cells: { type: "array", items: { type: "object", additionalProperties: false, required: ["c", "col"], properties: { c: { type: "integer" }, col: { type: "string" } } } } } } },
+      spots: { type: "array", items: { type: "object", additionalProperties: false,
+        required: ["para", "quote", "before", "field", "part", "action", "rule", "confidence"],
+        properties: { para: { type: "string" }, quote: { type: "string" }, before: { type: "string" }, field: { type: "string" },
+          part: { type: "string" }, action: { type: "string", enum: ["replace", "insert_after", "delete"] }, rule: { type: "string" },
+          confidence: { type: "string", enum: ["high", "medium", "low"] } } } },
+      unsure: { type: "array", items: { type: "object", additionalProperties: false, required: ["para", "quote", "reason"],
+        properties: { para: { type: "string" }, quote: { type: "string" }, reason: { type: "string" } } } },
+    },
+  };
+
+  /** Giá trị đã biết để che lớp 1: trường sensitive (mặc định: mọi kiểu trừ enum/number/list) + ô chữ/tiền của danh sách. */
+  function _known(session, fs) {
+    const vals = values(session, fs), out = [];
+    for (const f of _fieldsOf(fs)) {
+      if (f.type === "list") {
+        const l = (session.lists || []).find((x) => x.field === f.name && x.approved && !x.skipped);
+        for (const c of f.columns || []) {
+          const sens = c.sensitive != null ? c.sensitive : !["enum", "number"].includes(c.type);
+          if (!sens || !l) continue;
+          for (const r of l.rows || []) if (!_empty(r.values[c.name])) out.push({ value: String(r.values[c.name]), type: c.type, label: c.label });
+        }
+        continue;
+      }
+      const sens = f.sensitive != null ? f.sensitive : !["enum", "number"].includes(f.type);
+      if (sens && !_empty(vals[f.name])) out.push({ value: String(vals[f.name]), type: f.type, label: f.label });
+    }
+    return out;
+  }
+
+  /**
+   * Chuẩn bị gửi AI tìm chỗ (không gọi mạng): văn bản gắn nhãn -> che -> chia phần.
+   * -> { chunks:[{ text (đã che, gửi đi), chars }], map, leaks, hits, fieldsText, rulesText, est }
+   *   leaks không rỗng = chốt chặn §5.2: KHÔNG được gửi.
+   */
+  function locateRequest(session, fs, doc, opts = {}) {
+    const tg = TX.docx_xml.tagged(doc.parts, { name: doc.name });
+    const raw = TX.docx_xml.chunk(tg, opts.maxTokens || 40000, doc.name);
+    const SEP = "\n\u2063\u2063\n";                       // ngăn cách phần (che chung 1 lượt để cùng mã)
+    const known = _known(session, fs);
+    const m = TX.fill_mask.mask(raw.join(SEP), { known, layer3: !!settings().mask_layer3 });
+    const parts = m.text.split(SEP);
+    const fl = _fieldsOf(fs).filter((f) => f.fill !== false);
+    const fieldsText = fl.filter((f) => f.type !== "list").map((f) =>
+      `- ${f.name} (${f.type}; part: ${TX.fill_fields.parts(f.type).join("/")}): ${f.label}${f.description ? " — " + f.description : ""}`).join("\n");
+    const listsText = fl.filter((f) => f.type === "list").map((f) =>
+      `- ${f.name}: ${f.label}. Cột: #stt, ${(f.columns || []).filter((c) => c.fill !== false).map((c) => `${c.name} (${c.label})`).join(", ")}`).join("\n");
+    const rulesText = (fs.rules || []).map((r) => `${r.id}: ${r.text}`).join("\n");
+    const head = `QUY TẮC:\n${rulesText}\n\nTRƯỜNG:\n${fieldsText}` + (listsText ? `\n\nDANH SÁCH (bảng lặp):\n${listsText}` : "") + "\n\nVĂN BẢN:\n";
+    const chunks = parts.map((t) => ({ text: head + t, chars: head.length + t.length }));
+    const st = TX.ai ? TX.ai.settings() : null;
+    const model = st ? st.models[st.provider] || (TX.ai.adapters[st.provider] || {}).defaultModel : null;
+    const est = TX.ai && model ? chunks.reduce((a, c) => {
+      const e = TX.ai.estimate({ model, inputChars: c.chars + LOCATE_SYSTEM.length, outputTokens: 8000 });
+      return { usd: e.usd == null || a.usd == null ? null : a.usd + e.usd, input: a.input + e.input };
+    }, { usd: 0, input: 0 }) : null;
+    return { chunks, map: m.map, leaks: m.leaks, hits: m.hits, est, model };
+  }
+
+  /** Đánh dấu user đã mở màn xem trước văn bản sẽ gửi (§5.2: Gửi chỉ bật sau khi xem ít nhất 1 lần cho mẫu đó). */
+  function markLocatePreviewed(session) {
+    session.locate_previewed = session.template && session.template.sha256;
+  }
+
+  /**
+   * Gửi AI tìm chỗ điền, kiểm (§6.4), gộp vào session.spots. -> { added, rows, unsure, dropped_scan, calls }
+   * Giữ: spot user thêm, spot đã nhận/bỏ. Spot quét còn chờ trùng chỗ AI -> bỏ (AI nhận lý do).
+   */
+  async function locate(session, fs, doc, opts = {}) {
+    if (session.locate_previewed !== (session.template && session.template.sha256)) throw new Error("Mở xem trước văn bản sẽ gửi trước khi gửi.");
+    const req = locateRequest(session, fs, doc, opts);
+    if (req.leaks.length) throw new Error(`Còn ${req.leaks.length} chỗ có thể là dữ liệu nhạy cảm chưa được che. Không gửi.`);
+    session.ai_calls = session.ai_calls || [];
+    const all = { spots: [], rows: [], unsure: [] };
+    for (const [k, c] of req.chunks.entries()) {
+      const id = "c" + (session.ai_calls.length + 1);
+      const call = { id, kind: "locate", part: k + 1, of: req.chunks.length, at: now(), chars: c.chars, masked: Object.keys(req.map).length };
+      session.ai_calls.push(call);
+      try {
+        const r = await TX.ai.call("locate", { system: LOCATE_SYSTEM, parts: [{ text: c.text }], schema: LOCATE_SCHEMA, maxTokens: 8000,
+          signal: opts.signal, validate: (x) => TX.ai.checkSchema(LOCATE_SCHEMA, x), estimate: { inputChars: c.chars + LOCATE_SYSTEM.length, outputTokens: 8000 } });
+        Object.assign(call, { ok: true, provider: r.provider, model: r.model, ms: r.ms, usage: r.usage, tries: r.tries,
+          n: { spots: r.result.spots.length, rows: r.result.rows.length, unsure: r.result.unsure.length } });
+        all.spots.push(...r.result.spots); all.rows.push(...r.result.rows); all.unsure.push(...r.result.unsure);
+      } catch (e) {
+        Object.assign(call, { ok: false, code: e.code || "other", error: e.message, tries: e.tries || [] });
+        throw e;
+      }
+    }
+    const v = TX.fill_spots.validate(all, { parts: doc.parts, fieldset: fs, map: req.map });
+    // id không trùng spot đang có
+    const used = new Set(session.spots.map((s) => s.id));
+    let n = 0;
+    for (const sp of v.spots) { do sp.id = `a${++n}`; while (used.has(sp.id)); }
+    const keep = session.spots.filter((s) => s.kind === "row" || s.origin !== "scan" || s.status !== "pending");
+    const pendScan = session.spots.filter((s) => s.kind !== "row" && s.origin === "scan" && s.status === "pending");
+    const merged = TX.fill_spots.merge(v.spots, pendScan);
+    const dropped = pendScan.length - merged.filter((s) => s.origin === "scan").length;
+    const kept = keep.filter((s) => !(s.origin === "ai" && s.kind !== "row" && s.status === "pending"));   // AI lần trước, chưa duyệt -> thay
+    const same = (a, b) => a.para === b.para && a.start === b.start && a.end === b.end;
+    session.spots = [...kept, ...merged.filter((s) => !kept.some((k) => k.kind !== "row" && same(k, s)))];
+    // bảng lặp AI: cập nhật dòng mẫu đã quét (chưa nhận) hoặc thêm mới
+    let rowsAdded = 0;
+    for (const r of v.rows) {
+      if (r.error) continue;
+      const tnum = +String(r.table).replace(/\D/g, "");
+      let rs = session.spots.find((s) => s.kind === "row" && s.table === tnum && s.row === r.row);
+      if (!rs) {
+        rs = rowSpot({ part_file: r.part_file, table: r.table, row: r.row }, session.spots.filter((s) => s.kind === "row").length + 1, fs, doc);
+        if (!rs) continue;
+        session.spots.push(rs); rowsAdded++;
+      }
+      if (rs.status !== "pending") continue;
+      rs.list = r.list; rs.origin = "ai"; rs.rule = "ai";
+      const cols = new Set(["#stt", ...(_field(fs, r.list) || { columns: [] }).columns.map((c) => c.name)]);
+      for (const c of r.cells) { const cell = rs.cells.find((x) => x.c === c.c); if (cell && cols.has(c.col)) cell.col = c.col; }
+    }
+    session.locate_unsure = v.unsure;
+    _log(session, "ai.locate", doc.name, null, `${v.spots.length} chỗ, ${v.rows.length} dòng mẫu`);
+    return { added: v.spots.length, red: v.spots.filter((s) => s.color === "red").length, rows: v.rows.length, rowsAdded, unsure: v.unsure.length,
+      dropped_scan: dropped, calls: req.chunks.length };
+  }
+
   /** Xác nhận các giá trị AI được tick sẵn (C1: viết tay không bao giờ tick sẵn). */
   function confirmTicked(session) {
     return confirmValues(session, Object.values(session.values).filter((v) => v.origin === "ai_pdf" && v.tick).map((v) => v.field));
@@ -627,6 +769,9 @@
     const sp = session.spots.find((s) => s.id === id);
     if (!sp) throw new Error(`Không có chỗ điền ${id}.`);
     if (sp.kind === "row") return _setRowSpot(session, fs, sp, patch);
+    if (patch.status === "accepted" && (sp.flags || []).some((f) => f === "not_found" || f === "ambiguous")) {
+      throw new Error("AI không định vị được chỗ này — bôi chọn đúng chữ trong bản xem trước rồi bấm \"Thêm chỗ điền\".");
+    }
     for (const k of ["field", "part", "status", "action"]) {
       if (!(k in patch) || patch[k] === sp[k]) continue;
       if (k === "status" && !["pending", "accepted", "rejected"].includes(patch[k])) throw new Error("Trạng thái không hợp lệ.");
@@ -852,7 +997,8 @@
     SCHEMA, LOG_SCHEMA, STATES, LIMITS, newSession, can_advance, advance, back, back_loss, check_limits,
     saveSession, loadSession, clearSession, fieldsets, fieldset, guess_profile, pdf_info, _b64, _unb64,
     savedValues, setSavedValues, settings, saveSettings, saveFieldset, saveProfileRegion, deleteFieldset, isPreset, isCustom,
-    prefill, setValue, confirmValues, skipList, readRequest, applyRead, readImage, confirmTicked, READ_SYSTEM, values, listRows, listConfig, saveListConfig, sheetGrid, loadList, approveList,
+    prefill, setValue, confirmValues, skipList, readRequest, applyRead, readImage, confirmTicked, READ_SYSTEM,
+    locateRequest, locate, markLocatePreviewed, LOCATE_SYSTEM, LOCATE_SCHEMA, values, listRows, listConfig, saveListConfig, sheetGrid, loadList, approveList,
     startSpots, rowSpot, rowColumns, setSpot, addSpot, rejectPending,
     build, changedEntries, check, outName, markExported, makeLog, loadLog,
   };

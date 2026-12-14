@@ -218,21 +218,25 @@ Test viết **trước** code của module đó và phải đỏ trước khi vi
 
 ## Phase 7: US5 — AI tìm chỗ điền (P6)
 
-- [ ] T051 [P] [US5] Test `web/tests/fill_mask.test.cjs`:
+- [x] T051 [P] [US5] Test `web/tests/fill_mask.test.cjs`:
   - 3 lớp;
   - biến thể (không dấu, số bỏ phân cách);
   - mã trùng giá trị;
   - thoát `<X_n>` có sẵn;
   - chốt chặn sót;
   - unmask.
-- [ ] T052 [US5] Viết `web/src/core/fill_mask.js` (§5).
-- [ ] T053 [P] [US5] Test `fill_spots.test.cjs`, phần validate: 7 bước §6.4 với phản hồi AI giả (gồm `insert_after`, mã bịa → `not_found`).
-- [ ] T054 [US5] Viết `fill_spots.validate()` + gộp với `scan()` + tô màu (§3.5).
-- [ ] T055 [US5] Viết `locate` trong `fill_app.js`:
+- [x] T052 [US5] Viết `web/src/core/fill_mask.js` (§5).
+  - Số 10 chữ số: MST hay điện thoại theo nhãn đứng trước, không có nhãn thì theo đầu số di động. Mẫu thật: ~10.000 token, 0 lọt.
+- [x] T053 [P] [US5] Test `fill_spots.test.cjs`, phần validate: 7 bước §6.4 với phản hồi AI giả (gồm `insert_after`, mã bịa → `not_found`).
+- [x] T054 [US5] Viết `fill_spots.validate()` + gộp với `scan()` + tô màu (§3.5).
+- [x] T055 [US5] Viết `locate` trong `fill_app.js`:
   - rule R1–R11 (mặc định, sửa ở Cấu hình);
   - schema `rows`/`spots`/`unsure`;
   - màn xem trước văn bản đã che (đếm ký tự, ước chi phí).
-- [ ] T056 [US5] Test `fill_flow` với adapter giả: payload gửi đi **không chứa giá trị đã biết**; AI không cấp giá trị.
+  - Đã làm: nút "Tìm bằng AI…" ở bước 3 (xem trước + ô tìm, chặn gửi khi còn lọt), "Nhận N chỗ xanh của AI", mục "AI không chắc".
+    Chỗ AI không định vị được (not_found/ambiguous) không vẽ trên bản xem trước và không Nhận được. Chạy lại giữ chỗ đã duyệt.
+  - Chưa làm: sửa rule ở Cấu hình (đang dùng `rules` của bộ trường), tuỳ chọn "không hỏi lại với mẫu đã nhớ".
+- [x] T056 [US5] Test `fill_flow` với adapter giả: payload gửi đi **không chứa giá trị đã biết**; AI không cấp giá trị.
 - [ ] T057 [US5] Đo M5 trên mẫu thật (cần user duyệt): 100% đúng sau duyệt, 0 xanh sai, 0 dữ liệu lọt.
 
 ---

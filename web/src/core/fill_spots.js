@@ -132,5 +132,146 @@
     return { spots, rows };
   }
 
-  TX.fill_spots = { scan, PRIORITY };
+  // ------------------------------------------------------------------ kiểm spot AI trả về (spec §6.4; task T054)
+  const SEVERE = new Set(["not_found", "ambiguous", "overlap", "unknown_field", "in_textbox"]);
+  const ws = (x) => String(x || "").replace(/[\s\u00a0]+/gu, " ");
+  /** Mẫu nới: dấu chấm/…/_ đếm khác nhau, khoảng trắng khác nhau. */
+  function _looseRe(q) {
+    const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    let re = "";
+    for (const tok of String(q).match(/[.…]+|_+|[\s\u00a0]+|[^.…_\s\u00a0]/gu) || []) {
+      if (/^[.…]+$/.test(tok)) re += "[.…]{2,}";
+      else if (/^_+$/.test(tok)) re += "_{2,}";
+      else if (/^[\s\u00a0]+$/u.test(tok)) re += "[\\s\\u00a0]*";
+      else re += esc(tok);
+    }
+    return new RegExp(re, "gu");
+  }
+  /** Tìm đoạn theo mã ¶n / ¶hn / ¶fn -> { part, p } | null */
+  function findPara(parts, pid) {
+    const m = /^¶([hf]?)(\d+)$/.exec(String(pid || "").trim());
+    if (!m) return null;
+    for (const part of parts) {
+      if (part.prefix !== m[1]) continue;
+      const i = +m[2] - part.first;
+      if (i >= 0 && i < part.model.paragraphs.length) return { part, p: part.model.paragraphs[i] };
+    }
+    return null;
+  }
+  /** Nhãn sát ngay trước chỗ điền gợi ý kiểu (spec §6.4 bước 5). */
+  function _typeMismatch(before, type) {
+    const b = String(before || "").toLowerCase().replace(/[\s\u00a0]+/gu, " ");
+    if (/(?:^|[^\p{L}])(?:ngày|tháng|năm) ?$/u.test(b) && type !== "date") return true;
+    if (/(?:mã số thuế|mst) ?:? ?$/u.test(b) && type !== "mst") return true;
+    if (/(?:điện thoại|đt|sđt) ?:? ?$/u.test(b) && type !== "phone") return true;
+    if (/(?:số tiền|giá trị|giá)[^.;,:]{0,25}: ?$/u.test(b) && !["money", "number"].includes(type)) return true;
+    return false;
+  }
+  function _color(sp) {
+    if ((!sp.field && sp.action !== "delete") || sp.flags.some((f) => SEVERE.has(f))) return "red";
+    if (sp.confidence !== "high" || sp.flags.length) return "yellow";
+    return "green";
+  }
+
+  /**
+   * validate(resp, { parts, fieldset, map }) -> { spots, rows, unsure }
+   *   resp = JSON AI trả (§6.3): { rows:[…], spots:[{para, quote, before, field, part, rule, confidence}], unsure:[…] }
+   *   map = bảng mã che (TX.fill_mask) để đổi ngược quote/before. Mã AI bịa -> not_found.
+   *   Spot ra (§3.5): origin "ai", status "pending", flags + color. Spot đỏ không định vị được vẫn trả về để user thấy.
+   */
+  function validate(resp, ctx) {
+    const parts = ctx.parts, fields = new Map(((ctx.fieldset && ctx.fieldset.fields) || []).map((f) => [f.name, f]));
+    const out = [];
+    const untag = (x) => (TX.docx_xml ? TX.docx_xml.untag(x) : String(x || ""));
+    let n = 0;
+    for (const raw of (resp && resp.spots) || []) {
+      const uq = TX.fill_mask ? TX.fill_mask.unmask(raw.quote, ctx.map) : { text: raw.quote || "", unknown: [] };
+      const ub = TX.fill_mask ? TX.fill_mask.unmask(raw.before, ctx.map) : { text: raw.before || "", unknown: [] };
+      const quote = untag(uq.text), before = untag(ub.text);
+      const sp = { id: `a${++n}`, part_file: null, para: String(raw.para || "").trim(), start: 0, end: 0, quote, before,
+        field: raw.field || null, part: raw.part || "full", rule: raw.rule || null,
+        confidence: ["high", "medium", "low"].includes(raw.confidence) ? raw.confidence : "low",
+        origin: "ai", flags: [], kind: "inline", action: raw.action === "delete" && quote ? "delete" : quote ? "replace" : "insert_after",
+        color: "red", status: "pending" };
+      if (sp.action === "delete") sp.field = null;
+      out.push(sp);
+      // 1. mã lạ
+      if (uq.unknown.length || ub.unknown.length) { sp.flags.push("not_found"); sp.note = `AI trả mã che không có: ${[...uq.unknown, ...ub.unknown].join(", ")}`; continue; }
+      // 2. đoạn
+      const hit = findPara(parts, sp.para);
+      if (!hit) { sp.flags.push("not_found"); sp.note = "Không có đoạn này."; continue; }
+      sp.part_file = hit.part.name;
+      const t = hit.p.text;
+      // 3. vị trí
+      if (!quote) {
+        const bt = ws(before).trimEnd();
+        if (!bt || !/:$/.test(bt)) { sp.flags.push("not_found"); sp.note = "Chèn sau nhãn: nhãn phải kết thúc bằng \":\"."; continue; }
+        const pos = [...t.matchAll(_looseRe(bt))].map((m) => m.index + m[0].length);
+        if (pos.length !== 1) { sp.flags.push(pos.length ? "ambiguous" : "not_found"); continue; }
+        let k = pos[0];
+        while (k < t.length && /[ \t\u00a0]/u.test(t[k])) k++;          // chèn sau khoảng trắng sau dấu ":"
+        sp.start = sp.end = k;
+      } else {
+        const cands = [];
+        for (let at = t.indexOf(quote); at >= 0; at = t.indexOf(quote, at + 1)) cands.push([at, at + quote.length]);
+        let loose = false;
+        let list = cands;
+        if (!list.length) {
+          loose = true;
+          list = [...t.matchAll(_looseRe(quote))].filter((m) => m[0].length).map((m) => [m.index, m.index + m[0].length]);
+        }
+        const bt = ws(before);
+        if (list.length > 1 && bt.trim()) list = list.filter(([a]) => ws(t.slice(0, a)).endsWith(bt) || ws(t.slice(0, a)).trimEnd().endsWith(bt.trimEnd()));
+        if (list.length !== 1) { sp.flags.push(list.length ? "ambiguous" : "not_found"); continue; }
+        [sp.start, sp.end] = list[0];
+        sp.quote = t.slice(sp.start, sp.end);
+        if (loose) sp.flags.push("loose");
+      }
+      if (hit.p.inTextbox) sp.flags.push("in_textbox");
+      for (let k = sp.start; k < sp.end; k++) if (hit.p.chars[k] && hit.p.chars[k].nospot) { sp.flags.push("in_textbox"); break; }
+      // 4. trường
+      const f = sp.field && fields.get(sp.field);
+      const okPart = f && (!TX.fill_fields || TX.fill_fields.parts(f.type).includes(sp.part));
+      if (sp.field && !okPart) sp.flags.push("unknown_field");
+      // 5. kiểu hợp ngữ cảnh
+      if (f && okPart && _typeMismatch(t.slice(Math.max(0, sp.start - 30), sp.start), f.type)) sp.flags.push("type_mismatch");
+    }
+    // 6. chồng lấn (spot sau bị đánh dấu)
+    const placed = [];
+    for (const sp of out) {
+      if (sp.flags.some((f) => f === "not_found" || f === "ambiguous")) continue;
+      const clash = placed.find((x) => x.para === sp.para && ((sp.start < x.end && x.start < sp.end) || (sp.start === sp.end && sp.start === x.start && x.start === x.end)));
+      if (clash) { sp.flags.push("overlap"); sp.note = `Chồng lên ${clash.id}.`; continue; }
+      placed.push(sp);
+    }
+    for (const sp of out) sp.color = _color(sp);
+    const rows = [];
+    for (const r of (resp && resp.rows) || []) {
+      const m = /^T(\d+)$/.exec(String(r.table || ""));
+      const doc = parts.find((p) => p.kind === "document") || parts[0];
+      const tb = m && doc && doc.model.tables[+m[1] - 1];
+      const row = tb && tb.rows[(+r.row || 0) - 1];
+      const lf = fields.get(r.list);
+      rows.push({ part_file: doc && doc.name, table: r.table, row: +r.row || 0, list: r.list || null,
+        cells: (r.cells || []).map((c) => ({ c: +c.c, col: c.col })), origin: "ai",
+        error: !row ? "Không có dòng bảng này." : !lf || lf.type !== "list" ? `Không có danh sách "${r.list}".` : null });
+    }
+    const unsure = ((resp && resp.unsure) || []).map((u) => ({ para: u.para, quote: TX.fill_mask ? TX.fill_mask.unmask(u.quote, ctx.map).text : u.quote, reason: u.reason || "" }));
+    return { spots: out, rows, unsure };
+  }
+
+  /** Gộp spot AI với spot quét: quét trùng chỗ AI -> bỏ (AI nhận lý do quét); quét còn lại giữ (mục "Có thể bị bỏ sót"). */
+  function merge(aiSpots, scanSpots) {
+    const ok = aiSpots.filter((x) => !x.flags.some((f) => f === "not_found" || f === "ambiguous"));
+    const rest = [];
+    for (const s of scanSpots) {
+      const hit = ok.find((a) => a.para === s.para && ((s.start < a.end && a.start < s.end) ||
+        (s.start === s.end && s.start >= a.start && s.start <= a.end) || (a.start === a.end && a.start >= s.start && a.start <= s.end)));
+      if (hit) { hit.reasons = [...new Set([...(hit.reasons || []), ...(s.reasons || [])])]; continue; }
+      rest.push(s);
+    }
+    return [...aiSpots, ...rest];
+  }
+
+  TX.fill_spots = { scan, PRIORITY, validate, merge, findPara };
 })(globalThis.TX);

@@ -387,6 +387,7 @@ Schema trả về:
   "unsure": [ { "para": "¶9", "quote": "(…)", "reason": "không có trường phù hợp" } ] }
 ```
 `quote` = đúng phần chữ sẽ bị thay (không gồm nhãn ⟦⟧), `before` = tối đa 30 ký tự ngay trước. Không giải thích lý do.
+Đã làm (T055): mỗi spot thêm `action` (replace | insert_after | delete — delete thì field rỗng); mọi khoá bắt buộc trong schema.
 
 ### 6.4 Kiểm spot (`TX.fill_spots.validate`)
 

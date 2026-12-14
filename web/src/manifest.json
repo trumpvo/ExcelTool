@@ -27,7 +27,8 @@
     "src/core/fill_spots.js",
     "src/core/fill_list.js",
     "src/core/fill_check.js",
-    "src/core/fill_capture.js"
+    "src/core/fill_capture.js",
+    "src/core/fill_mask.js"
   ],
   "app": [
     "data/seed.js",
