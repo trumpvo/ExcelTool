@@ -229,5 +229,71 @@
     return out;
   }
 
-  TX.pdf = { open, search, match_rects, tcvn3_to_unicode, looks_tcvn3, fold_query, ensure_worker };
+  // ---------------------------------------------------------------- chụp trang 1 (tab Điền mẫu, spec §6.2, T048)
+  /** Mở PDF chỉ để render (không đọc chữ) -> { name, numPages, pdf }. */
+  async function open_light(file, name) {
+    ensure_worker();
+    const data = await _bytes(file);
+    try {
+      const pdf = await globalThis.pdfjsLib.getDocument({ data, isEvalSupported: false }).promise;
+      return { name: name || "", numPages: pdf.numPages, pdf };
+    } catch (e) {
+      const msg = String(e && e.message || e);
+      throw new Error(/password/i.test(msg) ? "PDF có mật khẩu — hãy mở khoá trước rồi chọn lại." : "Không mở được file PDF: " + msg);
+    }
+  }
+  function _canvas(w, h) {
+    if (typeof document !== "undefined") { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+    if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
+    throw new Error("Không có canvas để chụp trang PDF.");
+  }
+  async function _jpegBase64(canvas, quality) {
+    let blob;
+    if (canvas.convertToBlob) blob = await canvas.convertToBlob({ type: "image/jpeg", quality });
+    else blob = await new Promise((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error("Không tạo được ảnh JPEG."))), "image/jpeg", quality));
+    const u8 = new Uint8Array(await blob.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return { base64: btoa(bin), bytes: u8.length };
+  }
+  /** Ảnh trang (xám) đã render, giữ trong doc để kéo khung cắt nhiều lần không render lại. */
+  async function _page1Gray(doc, dpi) {
+    const k = "_p1gray_" + dpi;
+    if (doc[k]) return doc[k];
+    const page = await doc.pdf.getPage(1);
+    const vp = page.getViewport({ scale: dpi / 72 });
+    const w = Math.ceil(vp.width), h = Math.ceil(vp.height);
+    const cv = _canvas(w, h);
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    const gray = TX.fill_capture.toGray(ctx.getImageData(0, 0, w, h).data, w, h);
+    doc[k] = { gray, w, h };
+    return doc[k];
+  }
+  /**
+   * capture_page1(doc, { region, dpi=200, width=900, quality=0.8, raw=false })
+   *   -> { mime, base64, bytes, w, h, region (tỉ lệ sau chỉnh), page:{w,h}, empty, tokens }
+   * region = profile.region {y0, y1, x0, x1}; raw=true: không chỉnh mép / cắt sát (khi user tự kéo khung).
+   */
+  async function capture_page1(doc, opts = {}) {
+    const C = TX.fill_capture;
+    const dpi = opts.dpi || 200, quality = opts.quality || 0.8;
+    const { gray, w, h } = await _page1Gray(doc, dpi);
+    const p = opts.raw
+      ? (() => { const R = opts.region, x = Math.round(R.x0 * w), y = Math.round(R.y0 * h), cw = Math.round(R.x1 * w) - x, ch = Math.round(R.y1 * h) - y;
+        const outW = opts.width || 900; return { x, y, w: cw, h: ch, outW, outH: Math.max(1, Math.round(ch * outW / cw)), empty: false, region: { ...R } }; })()
+      : C.plan(gray, w, h, opts.region || {}, { width: opts.width || 900 });
+    const small = C.resample(gray, w, p, p.outW, p.outH);
+    const cv = _canvas(p.outW, p.outH);
+    const ctx = cv.getContext("2d");
+    const img = ctx.createImageData(p.outW, p.outH);
+    for (let i = 0, j = 0; i < small.length; i++, j += 4) { img.data[j] = img.data[j + 1] = img.data[j + 2] = small[i]; img.data[j + 3] = 255; }
+    ctx.putImageData(img, 0, 0);
+    const jp = await _jpegBase64(cv, quality);
+    return { mime: "image/jpeg", base64: jp.base64, bytes: jp.bytes, w: p.outW, h: p.outH, region: p.region,
+      page: { w, h }, empty: p.empty, tokens: C.tokens(p.outW, p.outH) };
+  }
+
+  TX.pdf = { open, search, match_rects, tcvn3_to_unicode, looks_tcvn3, fold_query, ensure_worker, capture_page1, open_light };
 })(globalThis.TX);

@@ -197,19 +197,22 @@ Test viết **trước** code của module đó và phải đỏ trước khi vi
   - CSP `connect-src` trong `shell.html`; **thử lại mọi tab cũ + PDF.js worker**.
   - Đã làm: ui_shot qua mọi tab, 0 lỗi console, 0 request http(s) khi AI tắt. Chưa làm: model riêng cho đọc ảnh / tìm chỗ, bật/tắt xem trước, chi phí tháng.
 - [ ] T047 [US4] Thử kết nối thật trên Edge + Chrome Windows 11, mạng công ty (cần user).
-- [ ] T048 [US4] Thêm `TX.pdf.capture_page1(doc, {region})` trong `web/src/app/pdf.js`. Các bước:
+- [x] T048 [US4] Thêm `TX.pdf.capture_page1(doc, {region})` trong `web/src/app/pdf.js`. Các bước:
   - render;
   - cắt vùng;
   - dời mép tới khe trắng ±1,5%;
   - cắt sát (lề 2,5%, bỏ vết < 6 px);
   - 900 px, xám, JPEG 0,8.
   - Đối chiếu kết quả với `capture_final/` (900×418/532/404).
-- [ ] T049 [US4] Viết `readImage` trong `fill_app.js`:
+  - Đã làm: lõi `web/src/core/fill_capture.js` (test Node) + `TX.pdf.capture_page1`. Lề 2,5% là viền TRẮNG thêm vào (không lấy chữ dòng kế bên). Mẫu thật: 900×420 / 566 / 433 — cùng các dòng như tham chiếu, cao hơn ≤ 7% vì lề đều 4 phía.
+- [x] T049 [US4] Viết `readImage` trong `fill_app.js`:
   - prompt cố định, JSON khoá ngắn + `"?"`, `max_tokens` 200;
   - bắt buộc `null` → lỗi + dừng PDF đó (I4);
   - kiểm C1–C6;
   - viết tay không tick sẵn.
-- [ ] T050 [US4] Bước 2: ảnh trang 1 cạnh giá trị; hộp xem trước ảnh + kéo khung cắt + "Lưu vùng này cho hồ sơ"; ghi `ai_calls` vào log.
+  - Đã làm: `readRequest` / `applyRead` / `readImage` / `confirmTicked`; C2 qua `reads` (checklist cross_pdf/same_package), C3 tên file, C6 tên Bên B; C4/C5 ở checklist. Test `web/tests/fill_read.test.cjs`.
+- [x] T050 [US4] Bước 2: ảnh trang 1 cạnh giá trị; hộp xem trước ảnh + kéo khung cắt + "Lưu vùng này cho hồ sơ"; ghi `ai_calls` vào log.
+  - ui_shot kiểm bằng AI giả (không gọi mạng). Nút xác nhận hàng loạt bỏ qua giá trị AI viết tay / không chắc. Log không chứa ảnh.
 
 ---
 

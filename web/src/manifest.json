@@ -26,7 +26,8 @@
     "src/core/cfb_doc.js",
     "src/core/fill_spots.js",
     "src/core/fill_list.js",
-    "src/core/fill_check.js"
+    "src/core/fill_check.js",
+    "src/core/fill_capture.js"
   ],
   "app": [
     "data/seed.js",

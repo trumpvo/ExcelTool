@@ -697,3 +697,21 @@ details.fill-grp > summary { cursor: pointer; }
 .settings-ai .ai-prices input { width: 80px; }
 .settings-ai .ai-limit input { width: 80px; }
 .ok-text { color: #15803d; }
+
+/* ---- bước 2: ảnh trang 1 + AI (T050) ---- */
+.fill-reads-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.fill-read { border: 1px solid var(--border, #e5e7eb); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fill-read .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.fill-cap-img { width: 100%; height: auto; border: 1px solid #e5e7eb; cursor: zoom-in; background: #fff; }
+.fill-cap-dlg .fill-cap-img { cursor: default; max-width: 600px; }
+.fill-cap-dlg { overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.fv-ai { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 3px; }
+.fill-crop-dlg { overflow: auto; max-height: 70vh; }
+.fill-crop { position: relative; user-select: none; border: 1px solid #d1d5db; margin-top: 6px; }
+.fill-crop img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.fill-crop-box { position: absolute; border: 2px solid #2563eb; background: rgba(37, 99, 235, .08); cursor: move; touch-action: none; }
+.fill-crop-h { position: absolute; background: #2563eb; border-radius: 2px; }
+.fill-crop-h.h-n, .fill-crop-h.h-s { left: 50%; width: 36px; height: 8px; margin-left: -18px; cursor: ns-resize; }
+.fill-crop-h.h-n { top: -5px; } .fill-crop-h.h-s { bottom: -5px; }
+.fill-crop-h.h-e, .fill-crop-h.h-w { top: 50%; height: 36px; width: 8px; margin-top: -18px; cursor: ew-resize; }
+.fill-crop-h.h-e { right: -5px; } .fill-crop-h.h-w { left: -5px; }

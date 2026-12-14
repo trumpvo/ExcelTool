@@ -342,6 +342,7 @@ trên ảnh trang 1) nếu vùng mặc định thiếu thông tin; bấm "Lưu v
 - Thang xám, rộng 900 px, JPEG 0,8. Không gửi dải phóng to riêng.
 - Trường bắt buộc trả `null` → **báo lỗi, dừng** bước đọc PDF đó (I4).
 - Cắt sát nội dung: bỏ hàng/cột trắng ở 4 mép (hàng/cột có < 3 điểm đen), bỏ qua vết bẩn lẻ (dải < 6 px), **chừa lề 2,5% bề rộng trang mỗi bên** (lề 10 px làm chữ sát mép, trông như bị cắt).
+  Lề là viền trắng thêm vào, không lấy thêm phần trang (tránh lọt nửa dòng chữ kế bên) — đã làm T048.
 - Đo trên mẫu thật sau khi cắt sát (token ≈ rộng × cao / 784): QĐ 900×418 ≈ 480; thư chấp thuận 900×532 ≈ 610; TTK 900×404 ≈ 460
   (cả trang ≈ 1.600).
 

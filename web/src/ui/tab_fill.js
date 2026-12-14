@@ -44,6 +44,7 @@
     if (_empty(v)) return "";
     try { return TX.fill_fields.format(f.type === "list" ? "text" : f.type, v, part); } catch (e) { return String(v); }
   }
+  const CHECK_VI = { filename_match: "Khác số trong tên file", date_future: "Ngày lạ", format: "Định dạng", ben_b_match: "Khác tên Bên B" };
   function _chip(text, cls, icon) { return el("span", { class: "chip-st " + cls }, icon ? D.icon(icon) : null, text); }
   /** Khoá sắp xếp theo thứ tự trong văn bản: header, thân, footer; số đoạn; offset. */
   function _docKey(s) {
@@ -614,6 +615,190 @@
       setTimeout(() => URL.revokeObjectURL(url), 120000);
     }
 
+    // ---------------------------------------------------------------- bước 2: ảnh trang 1 + đọc bằng AI (spec §6.2, T050)
+    _aiReady() {
+      if (!TX.ai) return { ok: false, why: "Bản dựng không có AI." };
+      const s = TX.ai.settings();
+      if (!s.enabled) return { ok: false, why: "AI đang tắt (Cấu hình › AI)." };
+      if (!TX.ai.order().length) return { ok: false, why: "Chưa có API key (Cấu hình › AI)." };
+      return { ok: true };
+    }
+    _profileOf(rec) { return ((this.fs && this.fs.profiles) || []).find((p) => p.id === rec.profile) || null; }
+
+    async _pdfDoc(rec) {
+      this.pdfDocs = this.pdfDocs || new Map();
+      if (this.pdfDocs.has(rec.sha256)) return this.pdfDocs.get(rec.sha256);
+      const src = this.pdfFiles.get(rec.sha256);
+      if (!src) return null;
+      const d = await TX.pdf.open_light(await _bytesOf(src), rec.name);
+      this.pdfDocs.set(rec.sha256, d);
+      return d;
+    }
+
+    /** Chụp vùng trang 1 theo hồ sơ (hoặc region user kéo, raw) -> ghi rec.capture {region, px, image, raw}. */
+    async _capture(rec, region, raw) {
+      const prof = this._profileOf(rec);
+      const d = await this._pdfDoc(rec);
+      if (!d || !prof) return null;
+      const c = await TX.pdf.capture_page1(d, { region: region || prof.region, raw: !!raw });
+      rec.capture = { region: c.region, px: [c.w, c.h], image: c.base64, bytes: c.bytes, tokens: c.tokens, empty: c.empty, raw: !!raw,
+        src_region: region || prof.region };
+      return rec.capture;
+    }
+
+    /** Vào bước 2: tự chụp các PDF có hồ sơ mà chưa có ảnh (hoặc hồ sơ đổi). Chạy nền, xong vẽ lại. */
+    _autoCapture() {
+      if (this._capturing) return;
+      const todo = this.session.pdfs.filter((r) => r.profile && this.pdfFiles.has(r.sha256) &&
+        (!r.capture || (r.capture.profile && r.capture.profile !== r.profile) || (!r.capture.image && !r.capture.error)));
+      if (!todo.length) return;
+      this._capturing = true;
+      (async () => {
+        for (const r of todo) {
+          try { const c = await this._capture(r); if (c) c.profile = r.profile; } catch (e) { r.capture = { error: D.errText(e), profile: r.profile }; }
+        }
+      })().finally(async () => { this._capturing = false; await this._save(); if (this._stateIdx() === 1) this._render(); });
+    }
+
+    _imgOf(cap) { return cap && cap.image ? el("img", { class: "fill-cap-img", attrs: { src: "data:image/jpeg;base64," + cap.image, alt: "Ảnh vùng đầu trang 1" } }) : null; }
+
+    _renderPdfReads(ro) {
+      const S = this.session, ai = this._aiReady();
+      const recs = S.pdfs.filter((r) => r.profile);
+      if (!recs.length) return null;
+      const card = el("div", { class: "card fill-card fill-reads" },
+        el("div", { class: "card-head" }, D.icon("pdf", "head-ico"), el("span", { text: "Ảnh trang 1 gửi AI" }), el("span", { class: "grow" }),
+          ai.ok ? _chip(`AI: ${TX.ai.adapters[TX.ai.settings().provider].label}`, "st-ok", "shield") : _chip(ai.why, "st-muted", "shield")));
+      if (!ai.ok) card.append(el("div", { class: "muted small", text: "Giá trị trong PDF nhập tay ở bảng dưới (bấm tên PDF để mở xem). Bật AI ở Cấu hình › AI để đọc tự động." }));
+      const grid = el("div", { class: "fill-reads-grid" });
+      for (const rec of recs) {
+        const prof = this._profileOf(rec), cap = rec.capture || {};
+        const box = el("div", { class: "fill-read", dataset: { pdf: rec.name } });
+        box.append(el("div", { class: "fill-read-h" }, el("b", { text: prof ? prof.label : rec.profile }),
+          el("div", { class: "muted small fill-pdf-name", text: rec.name, title: rec.name })));
+        if (cap.image) {
+          const img = this._imgOf(cap);
+          img.addEventListener("click", () => this._previewCapture(rec));
+          box.append(img, el("div", { class: "muted small", text: `${cap.px[0]}×${cap.px[1]} px · ${Math.round((cap.bytes || 0) / 1024)} KB · ~${cap.tokens} token${cap.raw ? " · vùng tự kéo" : ""}` }));
+        } else if (cap.error) box.append(el("div", { class: "fv-err", text: cap.error }));
+        else if (!this.pdfFiles.has(rec.sha256)) box.append(el("div", { class: "muted small", text: "Chọn lại file PDF ở bước 1 để chụp ảnh." }));
+        else box.append(el("div", { class: "muted small", text: "Đang chụp ảnh…" }));
+        if (rec.read) {
+          box.append(rec.read.ok ? el("div", { class: "ok-text small", text: `✓ Đã đọc bằng AI (${(rec.read.unsure || []).length ? "có chỗ AI không chắc" : "đủ"})` })
+            : el("div", { class: "fv-err", text: rec.read.error || "Lỗi đọc." }));
+        }
+        const row = el("div", { class: "row" });
+        if (!ro && this.pdfFiles.has(rec.sha256)) row.append(D.button("Sửa vùng cắt…", () => this._cropDialog(rec), "soft fv-mini"));
+        if (!ro) {
+          const rd = D.button(rec.read && rec.read.ok ? "Đọc lại bằng AI" : "Đọc bằng AI", () => this._readAI(rec), "primary fv-mini");
+          rd.disabled = !ai.ok || !cap.image;
+          rd.title = !ai.ok ? ai.why : !cap.image ? "Chưa có ảnh" : "";
+          row.append(rd);
+        }
+        box.append(row);
+        grid.append(box);
+      }
+      card.append(grid);
+      if (!ro && ai.ok && recs.length > 1) {
+        const all = D.button("Đọc tất cả bằng AI", () => this._readAll(recs), "soft");
+        all.disabled = recs.some((r) => !r.capture || !r.capture.image);
+        card.append(el("div", { class: "row" }, all));
+      }
+      return card;
+    }
+
+    async _previewCapture(rec) {
+      const cap = rec.capture || {};
+      await D.dialog({ title: rec.name, content: el("div", { class: "fill-dlg fill-cap-dlg" }, this._imgOf(cap)) });
+    }
+
+    /** Hộp xem trước trước khi gửi (spec: luôn xem ảnh sẽ gửi): ảnh + ước chi phí. -> true = gửi */
+    async _confirmSend(recs) {
+      const st = TX.ai.settings(), model = st.models[st.provider] || TX.ai.adapters[st.provider].defaultModel;
+      let usd = 0, unknown = false;
+      for (const r of recs) {
+        const e = TX.ai.estimate({ model, inputChars: 1200, images: [{ w: r.capture.px[0], h: r.capture.px[1] }], outputTokens: 200 });
+        if (e.usd == null) unknown = true; else usd += e.usd;
+      }
+      const content = el("div", { class: "fill-dlg fill-cap-dlg" },
+        el("div", { class: "muted small", text: `Gửi tới ${TX.ai.adapters[st.provider].label} (${model}): ${recs.length} ảnh, ảnh KHÔNG che. ` +
+          (unknown ? "Chưa có giá model này — không ước được chi phí." : `Ước ≤ ${usd.toFixed(4)} USD.`) }),
+        ...recs.map((r) => el("div", null, el("div", { class: "small", text: r.name }), this._imgOf(r.capture))));
+      return D.dialog({ title: "Gửi ảnh cho AI đọc?", content, buttons: [{ label: "Huỷ", value: false, cancel: true }, { label: "Gửi", value: true, default: true, kind: "primary" }] });
+    }
+
+    async _readAI(rec) { return this._readAll([rec]); }
+
+    async _readAll(recs) {
+      if (!(await this._confirmSend(recs))) return;
+      const msgs = [];
+      for (const rec of recs) {
+        const b = D.busy(`AI đang đọc ${rec.name}…`);
+        try {
+          const r = await TX.fill.readImage(this.session, this.fs, rec, { mime: "image/jpeg", base64: rec.capture.image, w: rec.capture.px[0], h: rec.capture.px[1], bytes: rec.capture.bytes });
+          if (!r.ok) msgs.push(`${rec.name}: ${r.error}`);
+        } catch (e) {
+          msgs.push(`${rec.name}: ${D.errText(e)}`);
+        } finally { b.close(); }
+      }
+      await this._save();
+      this._render();
+      UI.bus.emit("fill-changed");
+      if (msgs.length) await D.error("AI chưa đọc được", msgs.join("\n") + "\n\nCó thể sửa vùng cắt rồi đọc lại, hoặc nhập tay ở bảng.");
+      else D.toast("AI đã đọc xong — kiểm tra rồi xác nhận từng giá trị.");
+    }
+
+    /** Kéo khung cắt trên ảnh trang 1. Nút: Huỷ / Dùng vùng này / Lưu vùng này cho hồ sơ. */
+    async _cropDialog(rec) {
+      const prof = this._profileOf(rec), d = await this._pdfDoc(rec);
+      if (!prof || !d) { D.toast("Chọn lại file PDF ở bước 1."); return; }
+      const page = await TX.pdf.capture_page1(d, { region: { x0: 0, x1: 1, y0: 0, y1: 1 }, raw: true, width: 560 });
+      const R = Object.assign({}, (rec.capture && rec.capture.raw && rec.capture.src_region) || prof.region);
+      const wrap = el("div", { class: "fill-crop", style: { width: page.w + "px", height: page.h + "px" } },
+        el("img", { attrs: { src: "data:image/jpeg;base64," + page.base64, draggable: "false" } }));
+      const box = el("div", { class: "fill-crop-box" }, ...["n", "s", "e", "w"].map((h) => el("div", { class: "fill-crop-h h-" + h, dataset: { h } })));
+      wrap.append(box);
+      const info = el("div", { class: "muted small" });
+      const draw = () => {
+        Object.assign(box.style, { left: R.x0 * page.w + "px", top: R.y0 * page.h + "px", width: (R.x1 - R.x0) * page.w + "px", height: (R.y1 - R.y0) * page.h + "px" });
+        info.textContent = `Vùng: trên ${(R.y0 * 100).toFixed(1)}% – dưới ${(R.y1 * 100).toFixed(1)}% chiều cao trang. Kéo khung để di chuyển, kéo cạnh để đổi kích thước.`;
+      };
+      let drag = null;
+      box.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        drag = { h: ev.target.dataset.h || "move", x: ev.clientX, y: ev.clientY, r: Object.assign({}, R) };
+        box.setPointerCapture(ev.pointerId);
+      });
+      box.addEventListener("pointermove", (ev) => {
+        if (!drag) return;
+        const dx = (ev.clientX - drag.x) / page.w, dy = (ev.clientY - drag.y) / page.h, r = drag.r, c = (v) => Math.min(1, Math.max(0, v));
+        if (drag.h === "move") {
+          const w = r.x1 - r.x0, h = r.y1 - r.y0;
+          R.x0 = Math.min(1 - w, c(r.x0 + dx)); R.x1 = R.x0 + w; R.y0 = Math.min(1 - h, c(r.y0 + dy)); R.y1 = R.y0 + h;
+        } else if (drag.h === "n") R.y0 = Math.min(R.y1 - 0.02, c(r.y0 + dy));
+        else if (drag.h === "s") R.y1 = Math.max(R.y0 + 0.02, c(r.y1 + dy));
+        else if (drag.h === "w") R.x0 = Math.min(R.x1 - 0.05, c(r.x0 + dx));
+        else if (drag.h === "e") R.x1 = Math.max(R.x0 + 0.05, c(r.x1 + dx));
+        draw();
+      });
+      box.addEventListener("pointerup", () => { drag = null; });
+      draw();
+      const v = await D.dialog({ title: `Vùng cắt — ${prof.label}`, content: el("div", { class: "fill-dlg fill-crop-dlg" }, info, wrap),
+        buttons: [{ label: "Huỷ", value: null, cancel: true }, { label: "Lưu vùng này cho hồ sơ", value: "save" }, { label: "Dùng vùng này", value: "use", default: true, kind: "primary" }] });
+      if (!v) return;
+      await D.guard(null, "Không chụp được", async () => {
+        if (v === "save") {
+          this.fs = await TX.fill.saveProfileRegion(this.fs.id, prof.id, R);
+          await this._capture(rec);                    // vùng hồ sơ mới -> chỉnh mép + cắt sát như mặc định
+          D.toast("Đã lưu vùng cắt cho hồ sơ — lần sau tự dùng.");
+        } else await this._capture(rec, R, true);
+        rec.capture.profile = rec.profile;
+        rec.read = null;
+        await this._save();
+        this._render();
+      });
+    }
+
     _valueRow(f, vals, ro) {
       const S = this.session, v = S.values[f.name];
       const sub = [f.name, f.description, f.fill === false ? "chỉ để kiểm chéo, không điền" : null].filter(Boolean).join(" · ");
@@ -646,6 +831,22 @@
           if (this.overrideOpen) this.overrideOpen.delete(f.name);
         }));
         td.append(inp);
+        if (v && v.origin === "ai_pdf") {
+          const tags = el("div", { class: "fv-ai" }, _chip(`AI · ${v.confidence === "high" ? "chắc" : v.confidence === "medium" ? "vừa" : "không chắc"}`,
+            v.confidence === "high" ? "st-ok" : v.confidence === "medium" ? "st-warn" : "st-err"),
+            v.handwritten ? _chip("viết tay — xem ảnh", "st-warn") : null);
+          const rec = S.pdfs.find((p) => p.name === v.pdf);
+          if (rec && rec.capture && rec.capture.image) {
+            const a = el("a", { class: "fv-pdf", text: "ảnh" });
+            a.addEventListener("click", () => this._previewCapture(rec));
+            tags.append(a);
+          }
+          td.append(tags);
+          for (const c of (v.checks || []).filter((x) => !x.ok)) td.append(el("div", { class: "fv-warn", text: `${CHECK_VI[c.id] || c.id}: ${c.msg || ""}` }));
+          if ((v.reads || []).length > 1 && new Set(v.reads.map((x) => x.value)).size > 1) {
+            td.append(el("div", { class: "fv-err", text: "Lệch giữa các PDF — " + v.reads.map((x) => `${x.pdf}: ${x.value}`).join("; ") }));
+          }
+        }
         if (v && v.error) td.append(el("div", { class: "fv-err", text: v.error }));
         else if (!_empty(vals[f.name])) {
           for (const w of TX.fill_fields.validate(f, vals[f.name])) {
@@ -699,14 +900,17 @@
     _renderData() {
       const S = this.session, fs = this.fs, ro = this._ro();
       const vals = TX.fill.values(S, fs);
-      const nPend = Object.values(S.values).filter((v) => v.status === "pending" && !v.error && !_empty(v.value)).length;
+      const sure = Object.values(S.values).filter((v) => v.status === "pending" && !v.error && !_empty(v.value) && (v.origin !== "ai_pdf" || v.tick)).map((v) => v.field);
+      const nPend = sure.length;
       const bar = el("div", { class: "fill-toolbar" });
       if (!ro) {
-        const b = D.button(`Xác nhận các giá trị chắc chắn (${nPend})`, () => this._act(() => TX.fill.confirmValues(S)), "primary");
+        const b = D.button(`Xác nhận các giá trị chắc chắn (${nPend})`, () => this._act(() => TX.fill.confirmValues(S, sure)), "primary");
+        b.title = "Giá trị AI viết tay / không chắc / lệch kiểm tra không nằm trong nút này — xác nhận từng cái.";
         b.disabled = !nPend;
         bar.append(b);
       }
-      bar.append(el("span", { class: "muted", text: "AI đang tắt — giá trị trong PDF nhập tay (bấm tên PDF để mở xem)." }));
+      if (!this._aiReady().ok) bar.append(el("span", { class: "muted", text: "AI đang tắt — giá trị trong PDF nhập tay (bấm tên PDF để mở xem)." }));
+      this._autoCapture();
       const saved = TX.fill.savedValues();
       if (fs.fields.some((f) => f.source === "saved" && f.required) && !Object.keys(saved).length) {
         bar.append(el("div", { class: "fill-note" }, D.icon("info"),
@@ -725,7 +929,10 @@
         }
       }
       tbl.append(tb);
-      this.body.append(bar, tbl);
+      this.body.append(bar);
+      const reads = this._renderPdfReads(ro);
+      if (reads) this.body.append(reads);
+      this.body.append(tbl);
       for (const f of fs.fields.filter((x) => x.type === "list")) this.body.append(this._renderListPanel(f, ro));
     }
 
@@ -1313,6 +1520,9 @@
         fillStep: () => ({ step: this.step, id: STEPS[this.step].id, state: this.session.state }),
         fillLoadWord: (name, ab) => this._loadWord(new Uint8Array(ab), name),
         fillLoadPdf: (name, ab) => this._loadPdf(new Uint8Array(ab), name),
+        fillReadAll: () => this._readAll(this.session.pdfs.filter((r) => r.profile)),
+        fillCaptures: () => this.session.pdfs.map((r) => ({ name: r.name, profile: r.profile, px: r.capture && r.capture.px, error: r.capture && r.capture.error,
+          read: r.read && { ok: r.read.ok, error: r.read.error } })),
         fillConfirm: () => this._confirmWord(),
         fillNext: () => this.next(),
         fillLoadExcel: (name, ab) => this._setExcel({ name, size: ab.byteLength, bytes: new Uint8Array(ab) }),

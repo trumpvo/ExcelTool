@@ -301,6 +301,97 @@ def check_fill_tab(js, shot, b64) -> list:
     return fails
 
 
+def check_capture(js, b64, out) -> list:
+    """T048: chụp vùng trang 1 của 3 PDF thật (golden/local) theo vùng hồ sơ có sẵn, so kích thước với ảnh tham chiếu
+    golden/local/dien_mau/capture/*.jpg (900×418 / 532 / 404). Ảnh ra chỉ ghi vào thư mục --out (không vào repo)."""
+    fails = []
+    real = WEB / "golden" / "local" / "dien_mau"
+    cases = [("qd_phe_duyet.pdf", "qd_phe_duyet", "qd.jpg"), ("thu_chap_thuan.pdf", "thu_chap_thuan", "cv.jpg"),
+             ("thoa_thuan_khung.pdf", "thoa_thuan_khung", "ttk.jpg")]
+    if not all((real / f).exists() for f, _, _ in cases):
+        print("chụp trang 1: bỏ qua (không có PDF thật)")
+        return fails
+    import base64 as _b64
+    import struct
+    def jpg_size(p):
+        b = p.read_bytes(); i = 2
+        while i < len(b):
+            if b[i] != 0xFF: i += 1; continue
+            m = b[i + 1]
+            if m in (0xC0, 0xC1, 0xC2):
+                h, w = struct.unpack(">HH", b[i + 5:i + 9]); return w, h
+            i += 2 + struct.unpack(">H", b[i + 2:i + 4])[0]
+        return None
+    for f, prof, ref in cases:
+        r = js(f"const d = await TX.pdf.open(__ab({json.dumps(b64(str(real / f)))}), {json.dumps(f)});"
+               f"const p = TX.fill_presets.fieldsets[0].profiles.find(x => x.id === {json.dumps(prof)});"
+               "const t0 = performance.now(); const c = await TX.pdf.capture_page1(d, {region: p.region});"
+               "return {w: c.w, h: c.h, bytes: c.bytes, tokens: c.tokens, empty: c.empty, region: c.region, page: c.page,"
+               " ms: Math.round(performance.now() - t0), b64: c.base64};", 120)
+        (out / f"cap_{prof}.jpg").write_bytes(_b64.b64decode(r.pop("b64")))
+        rw, rh = jpg_size(real / "capture" / ref)
+        print(f"chụp {prof}: {r['w']}×{r['h']} ({r['bytes'] // 1024} KB, ~{r['tokens']} token, {r['ms']} ms) — tham chiếu {rw}×{rh};"
+              f" vùng y {r['region']['y0']:.3f}–{r['region']['y1']:.3f} x {r['region']['x0']:.3f}–{r['region']['x1']:.3f}")
+        if r["empty"] or r["w"] != 900 or abs(r["h"] - rh) > rh * 0.08:     # viền trắng đều 4 phía -> cao hơn tham chiếu ≤ 7%
+            fails.append(f"chụp {prof}: {r['w']}×{r['h']} lệch tham chiếu {rw}×{rh}")
+    return fails
+
+
+def check_fill_ai(js, shot, b64, wait) -> list:
+    """T050: bước 2 với 3 PDF thật — tự chụp ảnh trang 1, đọc bằng AI GIẢ (TX.ai._fetch trả JSON mẫu, không gọi mạng),
+    giá trị viết tay không nằm trong nút xác nhận hàng loạt. Dọn lại: tắt AI, xoá key."""
+    fails = []
+    real = WEB / "golden" / "local" / "dien_mau"
+    pdfs = ["qd_phe_duyet.pdf", "thu_chap_thuan.pdf", "thoa_thuan_khung.pdf"]
+    if not all((real / f).exists() for f in pdfs):
+        return fails
+    fx = WEB / "tests" / "fixtures" / "docx"
+    js("await TX.fill.clearSession(); TX.ui.debug.fillTab.session = TX.fill.newSession('hd_thuoc_ttms'); TX.ui.debug.fillGo(0); return true;")
+    js(f"await TX.ui.debug.fillLoadWord('placeholders.docx', __ab({json.dumps(b64(str(fx / 'placeholders.docx')))})); return true;", 60)
+    for f in pdfs:
+        js(f"await TX.ui.debug.fillLoadPdf({json.dumps(f)}, __ab({json.dumps(b64(str(real / f)))})); return true;", 60)
+    js("await TX.ui.debug.fillConfirm(); await TX.ui.debug.fillNext(); return true;")
+    caps = []
+    for _ in range(40):
+        caps = js("return TX.ui.debug.fillCaptures();")
+        if all(c.get("px") or c.get("error") for c in caps):
+            break
+        wait(500)
+    print("bước 2 ảnh trang 1:", [(c.get("profile"), c.get("px"), c.get("error")) for c in caps])
+    if not all(c.get("px") and c["px"][0] == 900 for c in caps):
+        fails.append(f"chưa chụp đủ ảnh trang 1: {caps}")
+    js("document.querySelector('#pane-fill .fill-reads').scrollIntoView(); return true;")
+    shot("18i_fill_pdf_captures")
+    fake = ("const V = {so:'99', kh:'QĐ-ABC', ngay:'29/10/2026', goi:'1', mh:'ABC.26.01', nt:'Công ty X', qd:'99', qdn:'29/10/2026',"
+            " dc:null, dcn:null, tct:'1234'};"
+            "window.__aiBodies = []; TX.ai._fetch = async (url, init) => { const b = JSON.parse(init.body); window.__aiBodies.push(b);"
+            " const out = {}; for (const k of Object.keys(b.output_config.format.schema.properties)) out[k] = k === '?' ? [] : (k in V ? V[k] : 'X');"
+            " if (b.output_config.format.schema.properties.so && b.system && /thỏa thuận|Thỏa thuận/.test(b.messages[0].content[1].text)) out.so = '05/2026-01';"
+            " return new Response(JSON.stringify({id:'m', type:'message', role:'assistant', model:'claude-haiku-5-5', stop_reason:'end_turn',"
+            " content:[{type:'text', text: JSON.stringify(out)}], usage:{input_tokens: 600, output_tokens: 40}}), {status: 200, headers: {'content-type':'application/json'}}); };")
+    try:
+        js("await TX.ai.saveSettings({enabled: true, notice_seen: true, provider: 'claude', fallback: null}); await TX.ai.setKey('claude', 'sk-fake-ui');"
+           + fake + "window.__dlg = TX.ui.dom.dialog; TX.ui.dom.dialog = async () => true; TX.ui.bus.emit('ai-changed');"
+           "TX.ui.debug.fillGo(1); return true;")
+        js("await TX.ui.debug.fillReadAll(); return true;", 60)
+        r = js("const S = TX.ui.debug.fillTab.session, v = S.values;"
+               "const btn = [...document.querySelectorAll('#pane-fill .fill-toolbar button')].find(b => /chắc chắn/.test(b.textContent));"
+               "return {calls: S.ai_calls.length, ok: S.ai_calls.filter(c => c.ok).length, bodies: window.__aiBodies.length,"
+               " img: window.__aiBodies.every(b => b.messages[0].content[0].type === 'image' && b.max_tokens === 200),"
+               " qd_so: v.qd_so && {tick: v.qd_so.tick, hw: v.qd_so.handwritten, st: v.qd_so.status, reads: (v.qd_so.reads||[]).length},"
+               " ma_hieu: v.ma_hieu && v.ma_hieu.reads.length, btn: btn && btn.textContent,"
+               " chips: document.querySelectorAll('#pane-fill .fv-ai').length};")
+        print("đọc bằng AI giả:", r)
+        if r["calls"] != 3 or r["ok"] != 3 or not r["img"] or not r["qd_so"] or r["qd_so"]["tick"] or not r["qd_so"]["hw"] or r["qd_so"]["reads"] != 2 or r["ma_hieu"] != 3 or not r["chips"]:
+            fails.append(f"đọc PDF bằng AI (giả) sai: {r}")
+        js("document.querySelector('#pane-fill .fill-vtbl').scrollIntoView(); return true;")
+        shot("18j_fill_ai_values")
+    finally:
+        js("TX.ui.dom.dialog = window.__dlg || TX.ui.dom.dialog; TX.ai._fetch = undefined; await TX.ai.setKey('claude', '');"
+           "await TX.ai.saveSettings({enabled: false}); TX.ui.bus.emit('ai-changed'); return true;")
+    return fails
+
+
 def check_fill_flow(js, shot, b64, wait) -> list:
     """Bước 2–5 trên fixture placeholders.docx (AI tắt): nhập giá trị -> gán chỗ -> duyệt -> checklist -> file xuất đọc lại được.
     Mẫu thật (nếu có): chụp bước 3 với 42 chỗ quét (ảnh chỉ lưu ở máy, không in nội dung)."""
@@ -733,6 +824,18 @@ def main() -> int:
                 print("  ✗", f)
         else:
             print("tab Điền mẫu bước 1: ✓")
+        fails_c = check_capture(js, b64, out)
+        for f in fails_c:
+            ok = False
+            print("  ✗", f)
+        if not fails_c:
+            print("chụp trang 1 PDF: ✓")
+        fails_a = check_fill_ai(js, shot, b64, wait)
+        for f in fails_a:
+            ok = False
+            print("  ✗", f)
+        if not fails_a:
+            print("bước 2 đọc PDF bằng AI (giả): ✓")
         fails_f = check_fill_flow(js, shot, b64, wait)
         if fails_f:
             ok = False

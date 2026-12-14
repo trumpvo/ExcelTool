@@ -32,6 +32,7 @@
       checklist: null,         // [{ id, level, items }]
       output: null,            // { name, sha256, mode }
       decisions: [],           // [{ at, what, ref, from, to }]
+      ai_calls: [],            // [{ id, kind, pdf, at, ok, provider, model, ms, usage, code?, error?, result? }] (không có ảnh)
     };
   }
 
@@ -252,6 +253,18 @@
     own.push(_clone(fs));
     await TX.store.set(FIELDSETS_KEY, { schema: 1, fieldsets: own });
   }
+  /** Lưu vùng cắt trang 1 mới cho 1 hồ sơ PDF (user kéo khung, "Lưu vùng này cho hồ sơ"). -> bộ trường mới */
+  async function saveProfileRegion(fsId, profileId, region) {
+    const fs = _clone(fieldset(fsId));
+    const p = fs && (fs.profiles || []).find((x) => x.id === profileId);
+    if (!p) throw new Error("Không có hồ sơ này trong bộ trường.");
+    const r = {};
+    for (const k of ["y0", "y1", "x0", "x1"]) r[k] = Math.round(Math.min(1, Math.max(0, +region[k])) * 1000) / 1000;
+    if (!(r.y1 - r.y0 >= 0.02 && r.x1 - r.x0 >= 0.05)) throw new Error("Vùng cắt quá nhỏ.");
+    p.region = r;
+    await saveFieldset(fs);
+    return fs;
+  }
   /** Xoá bộ trường user đã lưu (bộ có sẵn cùng id hiện lại). */
   async function deleteFieldset(id) {
     const saved = TX.store.get(FIELDSETS_KEY, null);
@@ -400,6 +413,139 @@
   function _today() {
     const d = new Date(), p = (x) => String(x).padStart(2, "0");
     return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+
+  // ------------------------------------------------------------------ bước 2: đọc trang 1 PDF bằng AI (spec §6.2, I1–I5, C1–C6; T049)
+  const READ_SYSTEM = [
+    "Bạn đọc ảnh vùng đầu trang 1 của một văn bản hành chính Việt Nam (quyết định, công văn, thỏa thuận).",
+    "Chỉ trả các khoá được hỏi. Giá trị là chuỗi đúng như in trên giấy, giữ nguyên chính tả; ngày ghi dạng dd/mm/yyyy.",
+    "Không đoán: không đọc được hoặc không có trên ảnh thì trả null.",
+    "Khoá nào bạn không chắc thì ghi tên khoá vào mảng \"?\".",
+    "Chỉ trả JSON. Không giải thích.",
+  ].join("\n");
+
+  /** Yêu cầu gửi AI cho 1 hồ sơ: khoá ngắn, mô tả từng khoá, JSON schema. */
+  function readRequest(fs, profileId) {
+    const prof = ((fs && fs.profiles) || []).find((p) => p.id === profileId);
+    if (!prof) throw new Error("PDF chưa chọn loại giấy tờ (hồ sơ).");
+    const keys = Object.entries(prof.keys || {}).map(([field, key]) => {
+      const f = _field(fs, field) || { label: field, type: "text" };
+      return { key, field, label: f.label, type: f.type, description: f.description || "" };
+    });
+    const props = {};
+    for (const k of keys) props[k.key] = { type: ["string", "null"] };
+    props["?"] = { type: "array", items: { type: "string", enum: keys.map((k) => k.key) } };
+    const schema = { type: "object", additionalProperties: false, properties: props, required: [...keys.map((k) => k.key), "?"] };
+    const text = `Loại văn bản: ${prof.label}.\nCác khoá cần đọc:\n` +
+      keys.map((k) => `- ${k.key}: ${k.label}${k.type === "date" ? " (dd/mm/yyyy)" : ""}${k.description ? " — " + k.description : ""}`).join("\n");
+    return { profile: prof, keys, schema, system: READ_SYSTEM, text };
+  }
+
+  const _digits = (x) => String(x == null ? "" : x).replace(/\D+/g, "").replace(/^0+(?=\d)/, "");
+  const _parseDate = (v) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v || ""); return m ? new Date(Date.UTC(+m[3], +m[2] - 1, +m[1])) : null; };
+
+  /**
+   * Ghi kết quả AI vào phiên (thuần, không gọi mạng). result = JSON khoá ngắn đã kiểm schema.
+   * -> { ok, error?, missing?:[nhãn], fields:[tên], dropped:[khoá lạ] }
+   * I4: trường bắt buộc của hồ sơ trả null -> ok=false, KHÔNG ghi giá trị nào của PDF đó.
+   * Giá trị mới: status "pending"; tick (tick sẵn) chỉ khi tin cậy cao + không viết tay + mọi check qua (C1).
+   * Trường đã có giá trị từ PDF khác: giữ giá trị đầu, thêm vào reads (C2 -> checklist cross_pdf / same_package).
+   * Trường user đã nhập/sửa: không ghi đè, chỉ thêm reads.
+   */
+  function applyRead(session, fs, rec, result, meta = {}) {
+    const req = readRequest(fs, rec.profile);
+    const prof = req.profile;
+    const known = new Map(req.keys.map((k) => [k.key, k]));
+    const dropped = Object.keys(result || {}).filter((k) => k !== "?" && !known.has(k));
+    const unsure = new Set(Array.isArray(result && result["?"]) ? result["?"] : []);
+    const callId = meta.call_id || null;
+    const missing = (prof.required || []).filter((name) => {
+      const k = req.keys.find((x) => x.field === name);
+      return k && _empty(result[k.key]);
+    });
+    rec.read = { at: now(), ok: !missing.length, call: callId, unsure: [...unsure], dropped };
+    if (missing.length) {
+      const labels = missing.map((n) => (_field(fs, n) || { label: n }).label);
+      rec.read.error = `AI không đọc được trường bắt buộc: ${labels.join(", ")}. Kéo lại khung cắt rồi đọc lại, hoặc nhập tay.`;
+      _log(session, "ai.read.stop", rec.name, null, missing.join(","));
+      return { ok: false, error: rec.read.error, missing: labels, fields: [], dropped };
+    }
+    const fields = [];
+    let hintGroups = {};
+    if (prof.filename_hint) {
+      try { hintGroups = (new RegExp(prof.filename_hint, "u").exec(String(rec.name || "").replace(/\.pdf$/i, "")) || {}).groups || {}; } catch (e) { hintGroups = {}; }
+    }
+    const today = meta.today ? _parseDate(meta.today) : new Date();
+    for (const k of req.keys) {
+      const raw = result[k.key];
+      if (_empty(raw)) continue;
+      const f = _field(fs, k.field);
+      if (!f) continue;
+      const p = TX.fill_fields.parse(f.type, String(raw), f);
+      const checks = [];
+      if (hintGroups[k.field] != null) checks.push({ id: "filename_match", ok: _digits(hintGroups[k.field]) === _digits(raw),
+        msg: `Tên file ghi ${hintGroups[k.field]}` });
+      if (p.ok && f.type === "date") {
+        const d = _parseDate(p.value);
+        if (d && today && d.getTime() - today.getTime() > 366 * 864e5) checks.push({ id: "date_future", ok: false, msg: "Ngày ở tương lai quá 1 năm" });
+      }
+      if (p.ok) for (const e of TX.fill_fields.validate(f, p.value).filter((x) => x.level !== "ok")) checks.push({ id: "format", ok: false, msg: e.msg });
+      if (k.field === "nha_thau_ten") {
+        const ben = (session.values.ben_b_ten && session.values.ben_b_ten.value) || savedValues().ben_b_ten;
+        if (ben) checks.push({ id: "ben_b_match", ok: _fold(ben).replace(/\s+/g, " ").trim() === _fold(raw).replace(/\s+/g, " ").trim(), msg: `Bên B: ${ben}` });
+      }
+      const handwritten = (prof.hand || []).includes(k.field);
+      const confidence = !p.ok || unsure.has(k.key) ? "low" : handwritten ? "medium" : "high";
+      const read = { pdf: rec.name, value: p.ok ? p.value : String(raw) };
+      const prev = session.values[k.field];
+      if (prev && (prev.origin === "user" || prev.origin === "saved" || (prev.origin === "ai_pdf" && prev.pdf !== rec.name))) {
+        prev.reads = (prev.reads || (prev.value != null ? [{ pdf: prev.pdf || "(nhập tay)", value: prev.value }] : [])).filter((x) => x.pdf !== rec.name);
+        prev.reads.push(read);
+        if (prev.origin === "ai_pdf" && prev.reads.some((x) => x.value !== prev.value)) { prev.tick = false; prev.status = "pending"; }
+        fields.push(k.field);
+        continue;
+      }
+      const v = { field: k.field, value: p.ok ? p.value : null, raw: String(raw), origin: "ai_pdf", pdf: rec.name, page: 1,
+        confidence, handwritten, checks, status: "pending", ai_call: callId, reads: [read] };
+      if (!p.ok) v.error = p.error;
+      v.tick = confidence === "high" && !handwritten && checks.every((c) => c.ok);
+      session.values[k.field] = v;
+      fields.push(k.field);
+    }
+    _log(session, "ai.read", rec.name, null, fields.join(","));
+    return { ok: true, fields, dropped };
+  }
+
+  /**
+   * Đọc 1 PDF bằng AI: image = { mime, base64, w, h } (TX.pdf.capture_page1). Ghi session.ai_calls + giá trị.
+   * Lỗi AI -> ném AIError (đã ghi ai_calls); I4 -> trả { ok:false, error }.
+   */
+  async function readImage(session, fs, rec, image, opts = {}) {
+    const req = readRequest(fs, rec.profile);
+    session.ai_calls = session.ai_calls || [];
+    const id = "c" + (session.ai_calls.length + 1);
+    const call = { id, kind: "readImage", pdf: rec.name, at: now(), image: { w: image.w, h: image.h, bytes: image.bytes || null } };
+    session.ai_calls.push(call);
+    try {
+      const r = await TX.ai.call("readImage", {
+        system: req.system, parts: [{ image: { mime: image.mime, base64: image.base64 } }, { text: req.text }],
+        schema: req.schema, maxTokens: 200, signal: opts.signal,
+        validate: (x) => TX.ai.checkSchema(req.schema, x),
+        estimate: { inputChars: req.system.length + req.text.length, images: [{ w: image.w, h: image.h }], outputTokens: 200 },
+      });
+      Object.assign(call, { ok: true, provider: r.provider, model: r.model, ms: r.ms, usage: r.usage, tries: r.tries, result: r.result });
+      rec.sent = true;
+      return applyRead(session, fs, rec, r.result, { call_id: id, today: opts.today });
+    } catch (e) {
+      Object.assign(call, { ok: false, code: e.code || "other", error: e.message, tries: e.tries || [] });
+      rec.read = { at: now(), ok: false, call: id, error: e.message };
+      throw e;
+    }
+  }
+
+  /** Xác nhận các giá trị AI được tick sẵn (C1: viết tay không bao giờ tick sẵn). */
+  function confirmTicked(session) {
+    return confirmValues(session, Object.values(session.values).filter((v) => v.origin === "ai_pdf" && v.tick).map((v) => v.field));
   }
 
   // ------------------------------------------------------------------ bước 3: chỗ điền
@@ -669,11 +815,12 @@
       schema: LOG_SCHEMA, app_version: TX.VERSION, created_at: now(), state: session.state,
       template: { name: session.template.name, sha256: session.template.sha256, paragraphs: doc ? doc.paraCount : null,
         doc: session.template.doc || null, gate_items: session.template.gate_items || [] },
-      lists: _clone(session.lists), pdfs: _clone(session.pdfs),
+      lists: _clone(session.lists),
+      pdfs: session.pdfs.map((p) => { const c = _clone(p); if (c.capture) delete c.capture.image; return c; }),
       fieldset: Object.assign({ hash: fsHash }, _clone(fs)),
       values: _clone(session.values),
       spots: session.spots.map((s) => Object.assign(_clone(s), s.id in written ? { value_written: written[s.id] } : {})),
-      ai_calls: [], checklist: _clone(session.checklist), output: _clone(session.output), decisions: _clone(session.decisions),
+      ai_calls: _clone(session.ai_calls || []), checklist: _clone(session.checklist), output: _clone(session.output), decisions: _clone(session.decisions),
       force_export: !!session.force_export,
     };
   }
@@ -690,6 +837,7 @@
     delete s.template.paragraphs;
     s.pdfs = _clone(log.pdfs || []);
     s.lists = _clone(log.lists || []);
+    s.ai_calls = _clone(log.ai_calls || []);
     s.values = _clone(log.values || {});
     s.spots = (log.spots || []).map((x) => { const c = _clone(x); delete c.value_written; return c; });
     s.checklist = _clone(log.checklist || null);
@@ -703,8 +851,8 @@
   TX.fill = {
     SCHEMA, LOG_SCHEMA, STATES, LIMITS, newSession, can_advance, advance, back, back_loss, check_limits,
     saveSession, loadSession, clearSession, fieldsets, fieldset, guess_profile, pdf_info, _b64, _unb64,
-    savedValues, setSavedValues, settings, saveSettings, saveFieldset, deleteFieldset, isPreset, isCustom,
-    prefill, setValue, confirmValues, skipList, values, listRows, listConfig, saveListConfig, sheetGrid, loadList, approveList,
+    savedValues, setSavedValues, settings, saveSettings, saveFieldset, saveProfileRegion, deleteFieldset, isPreset, isCustom,
+    prefill, setValue, confirmValues, skipList, readRequest, applyRead, readImage, confirmTicked, READ_SYSTEM, values, listRows, listConfig, saveListConfig, sheetGrid, loadList, approveList,
     startSpots, rowSpot, rowColumns, setSpot, addSpot, rejectPending,
     build, changedEntries, check, outName, markExported, makeLog, loadLog,
   };
