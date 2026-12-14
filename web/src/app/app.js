@@ -548,9 +548,10 @@
         products: S.products, import_log: S.importLog, import_rejects: S.rejects, aliases: S.aliases,
         special_rules: S.rules, settings: S.settings, runs: S.runs, counters: S.counters,
         master_edits: S.masterEdits,
-        // tab Điền mẫu (spec §11): bộ trường, Bên B, tuỳ chọn. Không có phiên, không có API key.
+        // tab Điền mẫu (spec §11): bộ trường, Bên B, tuỳ chọn, mẫu đã nhớ. Không có phiên, không có API key.
         fill: { fieldsets: TX.store.get("fill.fieldsets", null), saved: TX.store.get("fill.saved", null),
-          settings: TX.store.get("fill.settings", null), lists: TX.store.get("fill.lists", null) },
+          settings: TX.store.get("fill.settings", null), lists: TX.store.get("fill.lists", null),
+          memory: TX.store.get("fill.memory", null) },
       },
     };
   }
@@ -591,7 +592,7 @@
     });
     if (d.fill && typeof d.fill === "object") {
       const f = {};
-      for (const k of ["fieldsets", "saved", "settings", "lists"]) if (d.fill[k]) f["fill." + k] = clone(d.fill[k]);
+      for (const k of ["fieldsets", "saved", "settings", "lists", "memory"]) if (d.fill[k]) f["fill." + k] = clone(d.fill[k]);
       if (Object.keys(f).length) await TX.store.setMany(f);
     }
     return { productCount: S.products.length, health: masterHealth() };

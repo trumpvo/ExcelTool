@@ -108,6 +108,20 @@ test("S0 -> S6: nhập tay, duyệt, điền, checklist, xuất; log nạp lại
   assert.throws(() => F.loadLog(log, Object.assign({}, doc, { sha256: "khac" })), /không khớp/);
   assert.throws(() => F.loadLog({ schema: "x" }, doc), /không phải file log/);
 
+  // báo cáo mapping Excel (§8.2): 1 sheet, đủ cột, giá trị đã ghi, trích đoạn có [chỗ]
+  const xb = await F.report(s, FIELDSET, doc, r.built);
+  const wb = new globalThis.ExcelJS.Workbook();
+  await wb.xlsx.load(xb);
+  assert.strictEqual(wb.worksheets.length, 1);
+  const ws = wb.worksheets[0];
+  assert.deepStrictEqual(ws.getRow(1).values.slice(1), F.REPORT_COLS);
+  const c1 = ws.getRows(2, ws.rowCount - 1).map((row) => row.values.slice(1)).find((v) => String(v[0]).startsWith("c1 "));
+  assert.ok(c1, "có dòng c1");
+  assert.strictEqual(c1[3], "183");
+  assert.match(c1[1], /Số: \[/);
+  assert.match(c1[6], /^nhận, đã duyệt bản điền/);
+  assert.strictEqual(ws.rowCount - 1, s.spots.length);
+
   // dựng lại từ phiên đã nạp ra đúng file như trước
   const again = F.build(back.session, back.fieldset, doc, { date: "2026-12-13T00:00:00Z" });
   assert.strictEqual(again.after["word/document.xml"], r.built.after["word/document.xml"]);

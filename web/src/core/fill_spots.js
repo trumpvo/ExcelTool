@@ -174,7 +174,8 @@
   }
 
   /**
-   * validate(resp, { parts, fieldset, map }) -> { spots, rows, unsure }
+   * validate(resp, { parts, fieldset, map, origin?, idPrefix?, raw? }) -> { spots, rows, unsure }
+   *   origin/idPrefix/raw dùng cho nhớ mẫu (§6.7): "memory", "m", chữ thật; spot có start/end thì thử offset đó trước.
    *   resp = JSON AI trả (§6.3): { rows:[…], spots:[{para, quote, before, field, part, rule, confidence}], unsure:[…] }
    *   map = bảng mã che (TX.fill_mask) để đổi ngược quote/before. Mã AI bịa -> not_found.
    *   Spot ra (§3.5): origin "ai", status "pending", flags + color. Spot đỏ không định vị được vẫn trả về để user thấy.
@@ -185,13 +186,16 @@
     const untag = (x) => (TX.docx_xml ? TX.docx_xml.untag(x) : String(x || ""));
     let n = 0;
     for (const raw of (resp && resp.spots) || []) {
-      const uq = TX.fill_mask ? TX.fill_mask.unmask(raw.quote, ctx.map) : { text: raw.quote || "", unknown: [] };
-      const ub = TX.fill_mask ? TX.fill_mask.unmask(raw.before, ctx.map) : { text: raw.before || "", unknown: [] };
-      const quote = untag(uq.text), before = untag(ub.text);
-      const sp = { id: `a${++n}`, part_file: null, para: String(raw.para || "").trim(), start: 0, end: 0, quote, before,
+      // ctx.raw: chữ thật (nhớ mẫu) — không có mã che/thẻ để gỡ
+      const plain = { text: "", unknown: [] };
+      const uq = ctx.raw || !TX.fill_mask ? Object.assign({}, plain, { text: raw.quote || "" }) : TX.fill_mask.unmask(raw.quote, ctx.map);
+      const ub = ctx.raw || !TX.fill_mask ? Object.assign({}, plain, { text: raw.before || "" }) : TX.fill_mask.unmask(raw.before, ctx.map);
+      const quote = ctx.raw ? uq.text : untag(uq.text), before = ctx.raw ? ub.text : untag(ub.text);
+      const sp = { id: `${ctx.idPrefix || "a"}${++n}`, part_file: null, para: String(raw.para || "").trim(), start: 0, end: 0, quote, before,
         field: raw.field || null, part: raw.part || "full", rule: raw.rule || null,
         confidence: ["high", "medium", "low"].includes(raw.confidence) ? raw.confidence : "low",
-        origin: "ai", flags: [], kind: "inline", action: raw.action === "delete" && quote ? "delete" : quote ? "replace" : "insert_after",
+        origin: ctx.origin || "ai", flags: [], kind: "inline",
+        action: raw.action === "delete" && quote ? "delete" : quote ? "replace" : "insert_after",
         color: "red", status: "pending" };
       if (sp.action === "delete") sp.field = null;
       out.push(sp);
@@ -202,8 +206,11 @@
       if (!hit) { sp.flags.push("not_found"); sp.note = "Không có đoạn này."; continue; }
       sp.part_file = hit.part.name;
       const t = hit.p.text;
-      // 3. vị trí
-      if (!quote) {
+      // 3. vị trí (nhớ mẫu: thử đúng offset cũ trước — cùng vân tay thì thường không lệch)
+      const at = Number.isInteger(raw.start) && Number.isInteger(raw.end) && raw.start <= raw.end && raw.end <= t.length &&
+        t.slice(raw.start, raw.end) === quote && ws(t.slice(0, raw.start)).endsWith(ws(before));
+      if (at) { sp.start = raw.start; sp.end = raw.end; }
+      else if (!quote) {
         const bt = ws(before).trimEnd();
         if (!bt || !/:$/.test(bt)) { sp.flags.push("not_found"); sp.note = "Chèn sau nhãn: nhãn phải kết thúc bằng \":\"."; continue; }
         const pos = [...t.matchAll(_looseRe(bt))].map((m) => m.index + m[0].length);
@@ -253,7 +260,7 @@
       const row = tb && tb.rows[(+r.row || 0) - 1];
       const lf = fields.get(r.list);
       rows.push({ part_file: doc && doc.name, table: r.table, row: +r.row || 0, list: r.list || null,
-        cells: (r.cells || []).map((c) => ({ c: +c.c, col: c.col })), origin: "ai",
+        cells: (r.cells || []).map((c) => ({ c: +c.c, col: c.col })), origin: ctx.origin || "ai",
         error: !row ? "Không có dòng bảng này." : !lf || lf.type !== "list" ? `Không có danh sách "${r.list}".` : null });
     }
     const unsure = ((resp && resp.unsure) || []).map((u) => ({ para: u.para, quote: TX.fill_mask ? TX.fill_mask.unmask(u.quote, ctx.map).text : u.quote, reason: u.reason || "" }));

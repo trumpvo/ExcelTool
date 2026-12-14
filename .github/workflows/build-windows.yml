@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Phien ban (vd 0.6.0)"
-        default: "0.6.0"
+        description: "Phien ban (vd 0.7.0)"
+        default: "0.7.0"
   push:
     tags: ["v*"]
 permissions:

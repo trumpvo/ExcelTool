@@ -124,7 +124,7 @@
     if (t < 0 || t >= cur) throw new Error(`Không quay về ${to} từ ${session.state}.`);
     if (t < 1) { session.values = {}; for (const l of session.lists) l.approved = false; }
     if (t < 2) session.spots = [];
-    if (t < 3) for (const p of session.spots) delete p.reviewed;
+    if (t < 3) { for (const p of session.spots) delete p.reviewed; delete session.semantic; delete session.semantic_previewed; }
     if (t < 4) { session.checklist = null; delete session.force_export; }
     if (t < 5) session.output = null;
     _log(session, "back", null, session.state, to);
@@ -652,37 +652,216 @@
       }
     }
     const v = TX.fill_spots.validate(all, { parts: doc.parts, fieldset: fs, map: req.map });
-    // id không trùng spot đang có
+    const g = _mergeSpots(session, fs, doc, v, "a", "ai");
+    session.locate_unsure = v.unsure;
+    _log(session, "ai.locate", doc.name, null, `${v.spots.length} chỗ, ${v.rows.length} dòng mẫu`);
+    return { added: v.spots.length, red: v.spots.filter((s) => s.color === "red").length, rows: v.rows.length, rowsAdded: g.rowsAdded,
+      unsure: v.unsure.length, dropped_scan: g.dropped, calls: req.chunks.length };
+  }
+
+  /**
+   * Gộp spot đã kiểm (validate) vào phiên. Giữ: spot user thêm, spot đã nhận/bỏ. Spot quét còn chờ trùng chỗ -> bỏ.
+   * Spot cùng nguồn (AI/nhớ) lần trước, chưa duyệt -> thay. Dòng mẫu bảng lặp: cập nhật dòng đã quét (chưa nhận) hoặc thêm.
+   */
+  function _mergeSpots(session, fs, doc, v, prefix, origin) {
     const used = new Set(session.spots.map((s) => s.id));
     let n = 0;
-    for (const sp of v.spots) { do sp.id = `a${++n}`; while (used.has(sp.id)); }
+    for (const sp of v.spots) { do sp.id = `${prefix}${++n}`; while (used.has(sp.id)); }
     const keep = session.spots.filter((s) => s.kind === "row" || s.origin !== "scan" || s.status !== "pending");
     const pendScan = session.spots.filter((s) => s.kind !== "row" && s.origin === "scan" && s.status === "pending");
     const merged = TX.fill_spots.merge(v.spots, pendScan);
     const dropped = pendScan.length - merged.filter((s) => s.origin === "scan").length;
-    const kept = keep.filter((s) => !(s.origin === "ai" && s.kind !== "row" && s.status === "pending"));   // AI lần trước, chưa duyệt -> thay
+    const kept = keep.filter((s) => !(s.origin === origin && s.kind !== "row" && s.status === "pending"));
     const same = (a, b) => a.para === b.para && a.start === b.start && a.end === b.end;
     session.spots = [...kept, ...merged.filter((s) => !kept.some((k) => k.kind !== "row" && same(k, s)))];
-    // bảng lặp AI: cập nhật dòng mẫu đã quét (chưa nhận) hoặc thêm mới
     let rowsAdded = 0;
     for (const r of v.rows) {
       if (r.error) continue;
       const tnum = +String(r.table).replace(/\D/g, "");
       let rs = session.spots.find((s) => s.kind === "row" && s.table === tnum && s.row === r.row);
       if (!rs) {
-        rs = rowSpot({ part_file: r.part_file, table: r.table, row: r.row }, session.spots.filter((s) => s.kind === "row").length + 1, fs, doc);
+        rs = rowSpot({ part_file: r.part_file, table: tnum, row: r.row }, session.spots.filter((s) => s.kind === "row").length + 1, fs, doc);
         if (!rs) continue;
         session.spots.push(rs); rowsAdded++;
       }
       if (rs.status !== "pending") continue;
-      rs.list = r.list; rs.origin = "ai"; rs.rule = "ai";
+      rs.list = r.list; rs.origin = origin; rs.rule = origin;
       const cols = new Set(["#stt", ...(_field(fs, r.list) || { columns: [] }).columns.map((c) => c.name)]);
       for (const c of r.cells) { const cell = rs.cells.find((x) => x.c === c.c); if (cell && cols.has(c.col)) cell.col = c.col; }
     }
-    session.locate_unsure = v.unsure;
-    _log(session, "ai.locate", doc.name, null, `${v.spots.length} chỗ, ${v.rows.length} dòng mẫu`);
-    return { added: v.spots.length, red: v.spots.filter((s) => s.color === "red").length, rows: v.rows.length, rowsAdded, unsure: v.unsure.length,
-      dropped_scan: dropped, calls: req.chunks.length };
+    return { dropped, rowsAdded };
+  }
+
+  // ------------------------------------------------------------------ nhớ mẫu (§6.7)
+  const MEMORY_KEY = "fill.memory", MEMORY_MAX = 200;
+  const _sha = (str) => TX.docx.sha256(new TextEncoder().encode(str));
+  /** Vân tay mẫu = sha256(văn bản gắn nhãn đã che lớp 2, gộp khoảng trắng). */
+  async function fingerprint(doc) {
+    const tg = TX.docx_xml.tagged(doc.parts, { name: doc.name });
+    const m = TX.fill_mask.mask(tg, { known: [] });
+    return _sha(m.text.replace(/\s+/gu, " ").trim());
+  }
+  /** Hash bộ trường (chỉ fields — đổi vùng chụp/quy tắc không làm mất bộ nhớ). */
+  const fieldsetHash = (fs) => _sha(JSON.stringify(_fieldsOf(fs)));
+  function memory() { const r = TX.store.get(MEMORY_KEY, null); return (r && r.items) || []; }
+  async function _setMemory(items) { await TX.store.set(MEMORY_KEY, { schema: 1, items: items.slice(0, MEMORY_MAX) }); }
+  async function forget(fp, fsId) {
+    await _setMemory(fp == null ? [] : memory().filter((x) => !(x.fingerprint === fp && (fsId == null || x.fieldset_id === fsId))));
+  }
+
+  /** Sau khi xuất thành công: nhớ cách map (chỉ spot đã nhận). LRU 200. -> bản ghi | null (không có gì để nhớ) */
+  async function remember(session, fs, doc) {
+    const fp = await fingerprint(doc);
+    session.template.fingerprint = fp;
+    const spots = session.spots.filter((s) => s.kind !== "row" && s.status === "accepted" && (s.field || s.action === "delete"))
+      .map((s) => ({ para: s.para, start: s.start, end: s.end, quote: s.quote, before: s.before || "", field: s.field, part: s.part,
+        rule: s.rule, action: s.action || "replace", confidence: "high" }));
+    const rows = session.spots.filter((s) => s.kind === "row" && s.status === "accepted" && s.list)
+      .map((s) => ({ table: `T${s.table}`, row: s.row, list: s.list, cells: s.cells.filter((c) => c.col).map((c) => ({ c: c.c, col: c.col })) }));
+    if (!spots.length && !rows.length) return null;
+    const rec = { fingerprint: fp, name: session.template.name, fieldset_id: fs.id, fieldset_hash: await fieldsetHash(fs),
+      spots, rows, saved_at: now(), used_at: now() };
+    await _setMemory([rec, ...memory().filter((x) => !(x.fingerprint === fp && x.fieldset_id === fs.id))]);
+    return rec;
+  }
+
+  /**
+   * Gặp lại đúng vân tay + bộ trường chưa đổi -> nạp spot origin "memory" (không gọi AI), vẫn kiểm §6.4 và gộp với quét.
+   * -> { hit:false, stale? } | { hit:true, name, saved_at, added, green, red, rows }
+   */
+  async function recall(session, fs, doc) {
+    const fp = await fingerprint(doc);
+    session.template.fingerprint = fp;
+    const items = memory();
+    const it = items.find((x) => x.fingerprint === fp && x.fieldset_id === fs.id);
+    if (!it) return { hit: false };
+    if (it.fieldset_hash !== await fieldsetHash(fs)) return { hit: false, stale: true, name: it.name };
+    const v = TX.fill_spots.validate({ spots: it.spots, rows: it.rows, unsure: [] },
+      { parts: doc.parts, fieldset: fs, map: {}, origin: "memory", idPrefix: "m", raw: true });
+    for (const sp of v.spots) sp.rule = sp.rule || "memory";
+    const g = _mergeSpots(session, fs, doc, v, "m", "memory");
+    it.used_at = now();
+    await _setMemory([it, ...items.filter((x) => x !== it)]);
+    _log(session, "memory.load", it.saved_at, null, `${v.spots.length} chỗ, ${v.rows.length} dòng mẫu`);
+    return { hit: true, name: it.name, saved_at: it.saved_at, added: v.spots.length, green: v.spots.filter((s) => s.color === "green").length,
+      red: v.spots.filter((s) => s.color === "red").length, rows: v.rows.length, rowsAdded: g.rowsAdded, dropped_scan: g.dropped };
+  }
+
+  // ------------------------------------------------------------------ kiểm ngữ nghĩa (§9 semantic, tuỳ chọn, chạy đầu bước 4)
+  const SEMANTIC_SYSTEM = [
+    "Bạn rà một hợp đồng tiếng Việt vừa được điền tự động. Mỗi chỗ đã điền được bao bởi ⟪mã · tên trường⟫…⟪/⟫.",
+    "Giá trị thật đã được che thành mã dạng <LOẠI_n> (cùng mã = cùng giá trị). Dòng bắt đầu bằng \"(ngữ cảnh)\" chỉ để hiểu, không phải chỗ điền.",
+    "Chỉ cảnh báo khi RÕ RÀNG sai về nghĩa, ví dụ: trường của Bên B đặt trong phần của Bên A (hoặc ngược lại);",
+    "chức danh không hợp với người/đơn vị; ngày ở chỗ cần số, số ở chỗ cần ngày; cùng một vai trò mà hai chỗ khác mã.",
+    "Không đoán giá trị, không đề xuất giá trị, không lặp lại mã che. Không có gì đáng ngờ thì trả warnings rỗng.",
+    "kind: role (vai trò Bên A/B), title_person (chức danh – người), type (kiểu/ngữ cảnh), consistency (không nhất quán), other.",
+    "msg: tiếng Việt, ngắn (≤ 25 từ), nói vì sao nghi.",
+  ].join("\n");
+  const SEMANTIC_SCHEMA = {
+    type: "object", additionalProperties: false, required: ["warnings"],
+    properties: { warnings: { type: "array", items: { type: "object", additionalProperties: false, required: ["spot", "kind", "msg"],
+      properties: { spot: { type: "string" }, kind: { type: "string", enum: ["role", "title_person", "type", "consistency", "other"] },
+        msg: { type: "string" } } } } },
+  };
+  const _hash = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) >>> 0; return `${t.length}:${h.toString(16)}`; };
+
+  /**
+   * Chuẩn bị gửi kiểm ngữ nghĩa (không gọi mạng): các đoạn đã điền (+ 2 đoạn ngữ cảnh phía trên), đánh dấu chỗ điền, che.
+   * -> { text, map, leaks, hits, spots:[id], chars, est, model, hash }. leaks không rỗng = KHÔNG được gửi.
+   */
+  function semanticRequest(session, fs, doc, opts = {}) {
+    const built = build(session, fs, doc, { mode: "direct", keep_highlight: false, strip_yellow: false, date: opts.date });
+    const byPara = new Map();
+    const sp = new Map(session.spots.map((x) => [x.id, x]));
+    for (const x of built.stage1.placed) {
+      const s0 = sp.get(x.id);
+      if (!s0 || !s0.field || x.end <= x.start) continue;
+      const k = `${x.part_file}\u0000${x.i}`;
+      if (!byPara.has(k)) byPara.set(k, { part_file: x.part_file, i: x.i, marks: [] });
+      byPara.get(k).marks.push(Object.assign({ field: s0.field }, x));
+    }
+    const known = _known(session, fs);
+    const lines = [], used = new Set(), ids = [];
+    const groups = [...byPara.values()].sort((a, b) => {
+      const pa = doc.parts.findIndex((p) => p.name === a.part_file), pb = doc.parts.findIndex((p) => p.name === b.part_file);
+      return pa - pb || a.i - b.i;
+    });
+    for (const g of groups) {
+      const m = built.stage1.models[g.part_file];
+      const part = doc.parts.find((p) => p.name === g.part_file);
+      const pid = (i) => `¶${part.prefix}${part.first + i}`;
+      const ctx = [];
+      for (let i = g.i - 1; i >= 0 && ctx.length < 2; i--) {
+        const t = m.paragraphs[i].text.trim();
+        if (t) ctx.unshift(i);
+      }
+      for (const i of ctx) {
+        if (used.has(`${g.part_file}:${i}`)) continue;
+        used.add(`${g.part_file}:${i}`);
+        const t = m.paragraphs[i].text.replace(/\s+/gu, " ").trim();
+        lines.push(`(ngữ cảnh) ${pid(i)} ${t.length > 200 ? "…" + t.slice(-200) : t}`);
+      }
+      used.add(`${g.part_file}:${g.i}`);
+      let t = m.paragraphs[g.i].text;
+      for (const x of g.marks.sort((a, b) => b.start - a.start)) {
+        const f = _field(fs, x.field);
+        const val = t.slice(x.start, x.end);
+        const sens = f && (f.sensitive != null ? f.sensitive : !["enum", "number"].includes(f.type));
+        if (sens && val.trim()) known.push({ value: val.trim(), type: f.type, label: f.label });
+        t = `${t.slice(0, x.start)}⟪${x.id} · ${x.field}⟫${val}⟪/⟫${t.slice(x.end)}`;
+        ids.push(x.id);
+      }
+      lines.push(`${pid(g.i)} ${t.replace(/\s+/gu, " ").trim()}`);
+    }
+    const names = [...new Set(ids.map((id) => sp.get(id).field))];
+    const fieldsText = names.map((n) => { const f = _field(fs, n); return `- ${n}: ${f ? f.label : n}${f ? ` (${f.type})` : ""}`; }).join("\n");
+    const body = `TRƯỜNG:\n${fieldsText}\n\nCÁC ĐOẠN ĐÃ ĐIỀN:\n${lines.join("\n")}`;
+    const mk = TX.fill_mask.mask(body, { known, layer3: !!settings().mask_layer3 });
+    const st = TX.ai ? TX.ai.settings() : null;
+    const model = st ? st.models[st.provider] || (TX.ai.adapters[st.provider] || {}).defaultModel : null;
+    const chars = mk.text.length + SEMANTIC_SYSTEM.length;
+    const est = TX.ai && model ? TX.ai.estimate({ model, inputChars: chars, outputTokens: 2000 }) : null;
+    return { text: mk.text, map: mk.map, leaks: mk.leaks, hits: mk.hits, spots: ids, chars, est, model, hash: _hash(mk.text) };
+  }
+
+  function markSemanticPreviewed(session, req) { session.semantic_previewed = req.hash; }
+
+  /** Gửi kiểm ngữ nghĩa. Chỉ cảnh báo, không đổi chỗ/giá trị. -> session.semantic = { at, warnings:[{spot, kind, msg}], sent } */
+  async function semantic(session, fs, doc, opts = {}) {
+    const req = semanticRequest(session, fs, doc, opts);
+    if (!req.spots.length) throw new Error("Chưa có chỗ nào đã điền để kiểm.");
+    if (session.semantic_previewed !== req.hash) throw new Error("Mở xem trước văn bản sẽ gửi trước khi gửi.");
+    if (req.leaks.length) throw new Error(`Còn ${req.leaks.length} chỗ có thể là dữ liệu nhạy cảm chưa được che. Không gửi.`);
+    session.ai_calls = session.ai_calls || [];
+    const call = { id: "c" + (session.ai_calls.length + 1), kind: "semantic", at: now(), chars: req.chars, masked: Object.keys(req.map).length, spots: req.spots.length };
+    session.ai_calls.push(call);
+    let r;
+    try {
+      r = await TX.ai.call("semantic", { system: SEMANTIC_SYSTEM, parts: [{ text: req.text }], schema: SEMANTIC_SCHEMA, maxTokens: 2000,
+        signal: opts.signal, validate: (x) => TX.ai.checkSchema(SEMANTIC_SCHEMA, x), estimate: { inputChars: req.chars, outputTokens: 2000 } });
+    } catch (e) {
+      Object.assign(call, { ok: false, code: e.code || "other", error: e.message, tries: e.tries || [] });
+      throw e;
+    }
+    const sent = new Set(req.spots);
+    const warnings = r.result.warnings.filter((w) => sent.has(w.spot))
+      .map((w) => ({ spot: w.spot, kind: w.kind, msg: TX.fill_mask.unmask(w.msg, req.map).text }));
+    Object.assign(call, { ok: true, provider: r.provider, model: r.model, ms: r.ms, usage: r.usage, tries: r.tries,
+      n: { warnings: warnings.length, dropped: r.result.warnings.length - warnings.length } });
+    session.semantic = { at: now(), warnings, sent: req.spots.length, call: call.id };
+    _log(session, "ai.semantic", null, null, `${warnings.length} cảnh báo / ${req.spots.length} chỗ`);
+    return session.semantic;
+  }
+
+  /** Mục checklist `semantic` (chỉ cảnh báo) từ kết quả đã chạy; chưa chạy -> null. */
+  function semanticCheck(session) {
+    const sm = session.semantic;
+    if (!sm) return null;
+    const items = sm.warnings.map((w) => {
+      const sp = session.spots.find((x) => x.id === w.spot);
+      return { level: "warn", spot: w.spot, para: sp ? sp.para : undefined, msg: `AI: ${w.msg}` };
+    });
+    return { id: "semantic", label: "Ngữ nghĩa (AI, tuỳ chọn)", level: items.length ? "warn" : "ok", block: false, items };
   }
 
   /** Xác nhận các giá trị AI được tick sẵn (C1: viết tay không bao giờ tick sẵn). */
@@ -921,6 +1100,8 @@
     const changed = await changedEntries(doc.bytes, bytes);
     const list = TX.fill_check.run({ fieldset: fs, session, parts: doc.parts, after: built.stage1.after, placed: built.stage1.placed,
       final: built.after, rows: built.rows, changed_entries: changed, today: opts.today || _today(), lists: listRows(session) });
+    const sem = semanticCheck(session);
+    if (sem) list.push(sem);
     session.checklist = list.map((c) => ({ id: c.id, label: c.label, level: c.level, block: c.block,
       items: c.items.map((x) => Object.assign({}, x)) }));
     session.updated_at = now();
@@ -958,16 +1139,95 @@
     }
     return {
       schema: LOG_SCHEMA, app_version: TX.VERSION, created_at: now(), state: session.state,
-      template: { name: session.template.name, sha256: session.template.sha256, paragraphs: doc ? doc.paraCount : null,
+      template: { name: session.template.name, sha256: session.template.sha256, fingerprint: session.template.fingerprint || null,
+        paragraphs: doc ? doc.paraCount : null,
         doc: session.template.doc || null, gate_items: session.template.gate_items || [] },
       lists: _clone(session.lists),
       pdfs: session.pdfs.map((p) => { const c = _clone(p); if (c.capture) delete c.capture.image; return c; }),
       fieldset: Object.assign({ hash: fsHash }, _clone(fs)),
       values: _clone(session.values),
       spots: session.spots.map((s) => Object.assign(_clone(s), s.id in written ? { value_written: written[s.id] } : {})),
-      ai_calls: _clone(session.ai_calls || []), checklist: _clone(session.checklist), output: _clone(session.output), decisions: _clone(session.decisions),
+      ai_calls: _clone(session.ai_calls || []), semantic: _clone(session.semantic || null), checklist: _clone(session.checklist), output: _clone(session.output), decisions: _clone(session.decisions),
       force_export: !!session.force_export,
     };
+  }
+
+  // ------------------------------------------------------------------ báo cáo mapping (§8.2)
+  const REPORT_COLS = ["Chỗ", "Đoạn (trích)", "Trường", "Giá trị", "Nguồn", "Tin cậy", "Trạng thái"];
+  const SPOT_ORIGIN_VI = { ai: "AI tìm", memory: "mẫu đã nhớ", scan: "code quét", user: "user thêm" };
+  const STATUS_VI = { pending: "chờ duyệt", accepted: "nhận", rejected: "bỏ" };
+  const CONF_VI = { high: "chắc", medium: "vừa", low: "không chắc" };
+  /** Nguồn giá trị 1 trường (giống cột nguồn ở bước 4). */
+  function valueSource(f, v) {
+    if (!f) return "";
+    if (f.source === "derived" && !(v && v.origin === "user")) return `tự tính: ${f.derive || ""}`;
+    if (!v) return "";
+    if (v.origin === "ai_pdf") return `AI đọc ${v.pdf || "PDF"}`;
+    if (v.origin === "saved") return "Cấu hình";
+    return v.pdf ? `user nhập (theo ${v.pdf})` : "user nhập";
+  }
+  const _docOrder = (s) => {
+    const m = /^¶([hf]?)(\d+)$/.exec(s.para || "") || [0, "", 0];
+    return [{ h: 0, "": 1, f: 2 }[m[1]], +m[2], s.start || 0];
+  };
+
+  /** Dòng báo cáo: [Chỗ, Đoạn (trích), Trường, Giá trị, Nguồn, Tin cậy, Trạng thái] theo thứ tự trong văn bản. */
+  function reportRows(session, fs, doc, built) {
+    const written = new Map();
+    if (built) {
+      for (const x of built.stage1.placed) {
+        const m = built.stage1.models[x.part_file];
+        if (m && m.paragraphs[x.i]) written.set(x.id, m.paragraphs[x.i].text.slice(x.start, x.end));
+      }
+    }
+    const vals = values(session, fs);
+    const out = [];
+    const spots = session.spots.slice().sort((a, b) => { const x = _docOrder(a), y = _docOrder(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
+    for (const sp of spots) {
+      const st = STATUS_VI[sp.status] + (sp.status === "accepted" && sp.reviewed ? ", đã duyệt bản điền" : "") + (sp.note ? ` (${sp.note})` : "");
+      if (sp.kind === "row") {
+        const lf = _field(fs, sp.list);
+        const l = (session.lists || []).find((x) => x.field === sp.list);
+        const r = built && (built.rows || []).find((x) => x.id === sp.id);
+        const cols = sp.cells.filter((c) => c.col).map((c) => (c.col === "#stt" ? "STT" : ((lf && lf.columns.find((x) => x.name === c.col)) || {}).label || c.col));
+        out.push([`${sp.id} · bảng T${sp.table} dòng ${sp.row}`, `Dòng mẫu bảng lặp — cột: ${cols.join(", ")}`, lf ? `${lf.label} (${lf.name})` : sp.list || "",
+          r ? `${r.n} dòng` : l && l.rows ? `${l.rows.length} dòng` : "", l && l.excel ? `Excel ${l.excel.name}${l.excel.sheet ? " / " + l.excel.sheet : ""}` : "",
+          SPOT_ORIGIN_VI[sp.origin] || sp.origin || "", st]);
+        continue;
+      }
+      const hit = TX.docx.findPara(doc, sp.para);
+      const t = hit ? hit.para.text : "";
+      const ex = hit ? `${sp.start > 40 ? "…" : ""}${t.slice(Math.max(0, sp.start - 40), sp.start)}[${t.slice(sp.start, sp.end) || "▮"}]` +
+        `${t.slice(sp.end, sp.end + 40)}${sp.end + 40 < t.length ? "…" : ""}` : sp.quote || "";
+      const f = sp.field && _field(fs, sp.field);
+      const v = f && session.values[f.name];
+      const val = written.has(sp.id) ? written.get(sp.id) : sp.action === "delete" ? "(xoá)" : f && !_empty(vals[f.name]) ?
+        TX.fill_fields.format(f.type, vals[f.name], sp.part || "full") : "";
+      const conf = [`chỗ: ${SPOT_ORIGIN_VI[sp.origin] || sp.origin}${sp.origin === "ai" ? " " + (CONF_VI[sp.confidence] || "") : ""}`];
+      if (v && v.origin === "ai_pdf") conf.push(`giá trị: AI ${CONF_VI[v.confidence] || ""}${v.handwritten ? ", viết tay" : ""}`);
+      if ((sp.flags || []).length) conf.push(sp.flags.join(", "));
+      out.push([`${sp.id} · ${sp.para}`, ex, f ? `${f.label}${sp.part && sp.part !== "full" ? " — " + sp.part : ""} (${f.name})` : sp.field || "",
+        val, valueSource(f, v), conf.join("; "), st]);
+    }
+    return out;
+  }
+
+  /** File .xlsx 1 sheet (ExcelJS) -> ArrayBuffer. */
+  async function report(session, fs, doc, built) {
+    const rows = reportRows(session, fs, doc, built);
+    const wb = new globalThis.ExcelJS.Workbook();
+    wb.creator = "ToolExcel";
+    const ws = wb.addWorksheet("Mapping", { views: [{ state: "frozen", ySplit: 1 }],
+      pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+    ws.columns = [12, 60, 28, 30, 24, 22, 20].map((w, i) => ({ header: REPORT_COLS[i], width: w }));
+    ws.headerFooter.oddHeader = `&L${String(session.template.name).replace(/&/g, "&&")}&RToolExcel ${TX.VERSION} — báo cáo điền mẫu`;
+    ws.headerFooter.oddFooter = "&CTrang &P / &N";
+    const head = ws.getRow(1);
+    head.font = { bold: true };
+    head.eachCell((c) => { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EEF6" } }; });
+    for (const r of rows) ws.addRow(r).alignment = { wrapText: true, vertical: "top" };
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: REPORT_COLS.length } };
+    return wb.xlsx.writeBuffer();
   }
 
   /** Mở lại phiên từ log + đúng file Word (sha256 khớp). -> { session, fieldset } */
@@ -983,6 +1243,7 @@
     s.pdfs = _clone(log.pdfs || []);
     s.lists = _clone(log.lists || []);
     s.ai_calls = _clone(log.ai_calls || []);
+    if (log.semantic) s.semantic = _clone(log.semantic);
     s.values = _clone(log.values || {});
     s.spots = (log.spots || []).map((x) => { const c = _clone(x); delete c.value_written; return c; });
     s.checklist = _clone(log.checklist || null);
@@ -998,8 +1259,8 @@
     saveSession, loadSession, clearSession, fieldsets, fieldset, guess_profile, pdf_info, _b64, _unb64,
     savedValues, setSavedValues, settings, saveSettings, saveFieldset, saveProfileRegion, deleteFieldset, isPreset, isCustom,
     prefill, setValue, confirmValues, skipList, readRequest, applyRead, readImage, confirmTicked, READ_SYSTEM,
-    locateRequest, locate, markLocatePreviewed, LOCATE_SYSTEM, LOCATE_SCHEMA, values, listRows, listConfig, saveListConfig, sheetGrid, loadList, approveList,
+    locateRequest, locate, markLocatePreviewed, semanticRequest, semantic, markSemanticPreviewed, semanticCheck, SEMANTIC_SYSTEM, SEMANTIC_SCHEMA, fingerprint, fieldsetHash, memory, remember, recall, forget, MEMORY_MAX, LOCATE_SYSTEM, LOCATE_SCHEMA, values, listRows, listConfig, saveListConfig, sheetGrid, loadList, approveList,
     startSpots, rowSpot, rowColumns, setSpot, addSpot, rejectPending,
-    build, changedEntries, check, outName, markExported, makeLog, loadLog,
+    build, changedEntries, check, outName, markExported, makeLog, loadLog, report, reportRows, valueSource, REPORT_COLS,
   };
 })(globalThis.TX);

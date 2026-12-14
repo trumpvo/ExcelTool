@@ -20,7 +20,7 @@
   // Python: decimal.getcontext() mặc định prec=28, ROUND_HALF_EVEN.
   // toExpNeg/toExpPos rộng để toString() không chuyển sang dạng mũ.
   TX.Decimal = D.clone({ precision: 28, rounding: D.ROUND_HALF_EVEN, toExpNeg: -40, toExpPos: 40 });
-  TX.VERSION = "0.6.0-web";
+  TX.VERSION = "0.7.0-web";
 
   // ---------------------------------------------------------------------------
   // Lớp ký tự tương đương Python (re với str là Unicode-aware; JS thì KHÔNG, kể cả cờ u).

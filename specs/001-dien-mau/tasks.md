@@ -243,16 +243,25 @@ Test viết **trước** code của module đó và phải đỏ trước khi vi
 
 ## Phase 8: US6 + Polish (P7)
 
-- [ ] T058 [US6] Nhớ mẫu (§6.7):
+- [x] T058 [US6] Nhớ mẫu (§6.7):
   - vân tay;
   - lưu sau khi xuất;
   - nạp `origin: memory`, không gọi AI;
   - LRU 200;
   - xem/xoá ở Cấu hình.
-- [ ] T059 [P] [US6] Xuất báo cáo mapping Excel (ExcelJS, §8.2).
-- [ ] T060 [P] [US6] `semantic` (tuỳ chọn, AI, chạy đầu bước 4); disclaimer chân trang theo trạng thái AI.
+  - Đã làm: `TX.fill.fingerprint/remember/recall/forget/memory`; `fill.memory` vào sao lưu. Test `fill_memory.test.cjs` (3),
+    ui_shot: xuất → nhớ 6 chỗ → phiên mới cùng mẫu nạp 6 chỗ xanh, 0 lần gọi AI.
+- [x] T059 [P] [US6] Xuất báo cáo mapping Excel (ExcelJS, §8.2).
+  - Đã làm: `TX.fill.report/reportRows`, nút ở bước 5. Test trong `fill_flow.test.cjs`, ui_shot đọc lại file (1 sheet, 7 cột, 1 dòng/spot).
+- [x] T060 [P] [US6] `semantic` (tuỳ chọn, AI, chạy đầu bước 4); disclaimer chân trang theo trạng thái AI.
+  - Đã làm: `semanticRequest/semantic/semanticCheck`, nút + cảnh báo ở bước 4, mục checklist mức Cảnh báo.
+    Test `fill_semantic.test.cjs` (2), ui_shot AI giả (không lọt giá trị, 1 cảnh báo hiện đúng chỗ).
 - [ ] T061 Thử tay §15.2 đầy đủ. Lên 0.7.0 (`web/package.json`), cập nhật `web/README.md`, `web/NOTES`.
-- [ ] T062 Cập nhật `web/SPEC_DIEN_MAU.md` theo thay đổi phát sinh khi code.
+  - Đã làm: lên 0.7.0 (package.json, `TX.VERSION`, workflow, build_windows.bat); README; `web/NOTES/fill.md`.
+    §15.2 mục 3 (AI tắt: 0 request mạng) qua ui_shot. **Còn cần user:** mục 1 (Word Windows 11, 5 mẫu thật), mục 2 (Edge/Chrome,
+    mạng công ty, Claude & Gemini thật).
+- [x] T062 Cập nhật `web/SPEC_DIEN_MAU.md` theo thay đổi phát sinh khi code.
+  - Đã làm: §6.7, §7 (log `semantic`), §8.2, §9 `semantic`, §11 (bỏ `fill.rules`; `ai.settings/usage` không vào sao lưu).
 
 ---
 

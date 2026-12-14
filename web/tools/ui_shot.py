@@ -397,7 +397,7 @@ def check_fill_ai(js, shot, b64, wait) -> list:
                  "const known = TX.fill.values(S, T.fs); const leaked = Object.entries(known).filter(([k, v]) => typeof v === 'string' && v.length >= 6 && sent.includes(v)).map(([k]) => k);"
                  "const ai = S.spots.filter(x => x.origin === 'ai');"
                  "return {sent: !!b, max: b && b.max_tokens, leaked, ai: ai.map(x => [x.para, x.color, x.flags.join('+')]),"
-                 " green: [...document.querySelectorAll('#pane-fill .fill-toolbar button')].some(x => /chỗ xanh của AI/.test(x.textContent)),"
+                 " green: [...document.querySelectorAll('#pane-fill .fill-toolbar button')].some(x => /chỗ xanh \\(AI\\)/.test(x.textContent)),"
                  " calls: S.ai_calls.filter(c => c.kind === 'locate').length};")
         print("bước 3 Tìm bằng AI (giả):", loc)
         if not loc["sent"] or loc["max"] != 8000 or loc["leaked"] or len(loc["ai"]) != 2 or not loc["green"]:
@@ -416,7 +416,10 @@ def check_fill_flow(js, shot, b64, wait) -> list:
     fx = WEB / "tests" / "fixtures" / "docx"
     load = lambda kind, path: js(f"await TX.ui.debug.fillLoad{kind}({json.dumps(path.name)}, __ab({json.dumps(b64(str(path)))})); return true;", 60)
     st = lambda: js("return TX.ui.debug.fillState();")
-    js("window.__cf = TX.ui.dom.confirm; TX.ui.dom.confirm = async () => true; return true;")
+    js("window.__cf = TX.ui.dom.confirm; TX.ui.dom.confirm = async () => true; await TX.fill.forget(null);"
+       "window.__sf = TX.app.saveFile; TX.app.saveFile = async (name, mime, ext, desc, produce) => {"
+       " const d = await produce(); window.__saved = {name, n: d.byteLength || d.length}; window.__savedData = d; return {fileName: name, how: 'download'}; };"
+       "return true;")
     load("Word", fx / "placeholders.docx")
     js("await TX.ui.debug.fillConfirm(); await TX.ui.debug.fillNext(); return true;")
     sample = {"date": "01/12/2026", "money": "1000000", "number": "1", "mst": "0100109106", "phone": "0901234567",
@@ -448,6 +451,28 @@ def check_fill_flow(js, shot, b64, wait) -> list:
             " txt: document.querySelector('#pane-fill .docv [data-para=\"¶2\"]').textContent,"
             " all: document.querySelector('#pane-fill .fill-toolbar .btn-primary').disabled};")
     shot("18c_fill_review")
+    # T060: kiểm ngữ nghĩa bằng AI GIẢ ở đầu bước 4 (văn bản đã che; chỉ cảnh báo)
+    try:
+        sem = js("await TX.ai.saveSettings({enabled: true, notice_seen: true, provider: 'claude', fallback: null}); await TX.ai.setKey('claude', 'sk-fake-ui');"
+                 "window.__semBody = null; TX.ai._fetch = async (url, init) => { const b = JSON.parse(init.body); window.__semBody = b;"
+                 " return new Response(JSON.stringify({id:'m', type:'message', role:'assistant', model:'claude-haiku-5-5', stop_reason:'end_turn',"
+                 " content:[{type:'text', text: JSON.stringify({warnings: [{spot: 'c6', kind: 'role', msg: 'Tên Bên B trong phần Bên A?'}]})}],"
+                 " usage:{input_tokens: 500, output_tokens: 30}}), {status: 200, headers: {'content-type':'application/json'}}); };"
+                 "window.__dlg = TX.ui.dom.dialog; TX.ui.dom.dialog = async () => true; TX.ui.bus.emit('ai-changed'); TX.ui.debug.fillGo(3);"
+                 "await TX.ui.debug.fillSemantic();"
+                 "const S = TX.ui.debug.fillTab.session, sent = JSON.stringify(window.__semBody || '');"
+                 "const vals = TX.fill.values(S, TX.ui.debug.fillTab.fs);"
+                 "return {sent: !!window.__semBody, leaked: Object.entries(vals).filter(([k, v]) => typeof v === 'string' && v.length >= 6 && sent.includes(v)).map(([k]) => k),"
+                 " warn: [...document.querySelectorAll('#pane-fill .fsi .fv-warn')].filter(x => /AI nghi/.test(x.textContent)).length,"
+                 " chip: [...document.querySelectorAll('#pane-fill .fill-toolbar .chip-st')].some(x => /AI: 1 cảnh báo/.test(x.textContent)),"
+                 " btn: [...document.querySelectorAll('#pane-fill .fill-toolbar button')].some(x => /ngữ nghĩa/.test(x.textContent))};", 30)
+        print("bước 4 kiểm ngữ nghĩa (AI giả):", sem)
+        shot("18c2_fill_semantic")
+        if not sem["sent"] or sem["leaked"] or sem["warn"] != 1 or not sem["chip"] or not sem["btn"]:
+            fails.append(f"bước 4 kiểm ngữ nghĩa sai: {sem}")
+    finally:
+        js("TX.ui.dom.dialog = window.__dlg || TX.ui.dom.dialog; TX.ai._fetch = undefined; await TX.ai.setKey('claude', '');"
+           "await TX.ai.saveSettings({enabled: false}); TX.ui.bus.emit('ai-changed'); return true;")
     if rv["green"] < 5 or "Số: 1/HĐ-TEST" not in rv["txt"].replace("Mẫu qd_so", "1") and "Mẫu qd_so" not in rv["txt"]:
         fails.append(f"bước 4: bản xem trước phải hiện giá trị đã điền, tô xanh: {rv}")
     js("TX.ui.debug.fillReviewAll(); await TX.ui.debug.fillNext(); return true;")
@@ -464,6 +489,37 @@ def check_fill_flow(js, shot, b64, wait) -> list:
                 "const d = await TX.docx.open(new Uint8Array(a), 'o.docx'); return d.parts[0].model.paragraphs[1].text;", 30)
     if not ok_out or "Mẫu qd_so" not in ok_out:
         fails.append(f"file xuất đọc lại phải có giá trị đã điền: {ok_out!r}")
+    if not any(i == "semantic" and l == "warn" and n == 1 for i, l, n in ck):
+        fails.append(f"checklist phải có mục semantic (cảnh báo) sau khi kiểm ngữ nghĩa: {ck}")
+    # T058/T059: xuất .docx -> nhớ mẫu; báo cáo mapping .xlsx
+    ex = js("TX.ui.debug.fillTab.session.force_export = true; await TX.ui.debug.fillExport(); const m = TX.fill.memory(); const S = TX.ui.debug.fillTab.session;"
+            "const n = S.spots.filter(s => s.status === 'accepted').length;"
+            "await TX.ui.debug.fillReport(); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(window.__savedData);"
+            "const ws = wb.worksheets[0];"
+            "return {state: S.state, mem: m.length, memSpots: m[0] && m[0].spots.length, acc: n, report: window.__saved.name,"
+            " sheets: wb.worksheets.length, head: ws.getRow(1).values.slice(1), rows: ws.rowCount - 1, spots: S.spots.length};", 60)
+    print("xuất + nhớ mẫu + báo cáo:", {k: v for k, v in ex.items() if k != "head"})
+    if ex["state"] != "S6" or ex["mem"] != 1 or ex["memSpots"] != ex["acc"] or not ex["report"].endswith("_mapping.xlsx") \
+            or ex["sheets"] != 1 or len(ex["head"]) != 7 or ex["rows"] != ex["spots"]:
+        fails.append(f"xuất/nhớ mẫu/báo cáo sai: {ex}")
+    # gặp lại đúng mẫu: bước 3 nạp sẵn chỗ từ bộ nhớ, không gọi AI
+    js("await TX.fill.clearSession(); TX.ui.debug.fillTab.session = TX.fill.newSession(TX.ui.debug.fillTab.fs.id); TX.ui.debug.fillGo(0); return true;")
+    load("Word", fx / "placeholders.docx")
+    js("await TX.ui.debug.fillConfirm(); await TX.ui.debug.fillNext(); return true;")
+    for name, typ, src, req, fill in fields:
+        if typ == "list":
+            js(f"TX.ui.debug.fillSkipList({json.dumps(name)}); return true;")
+        elif src != "derived" and req and fill:
+            js(f"TX.ui.debug.fillSetValue({json.dumps(name)}, {json.dumps(sample.get(typ, 'Mẫu ' + name))}); return true;")
+    js("TX.ui.debug.fillConfirmValues(); await TX.ui.debug.fillNext(); await TX.ui.debug.fillRecall(); return true;")
+    mem = js("const S = TX.ui.debug.fillTab.session; const m = S.spots.filter(s => s.origin === 'memory');"
+             "return {n: m.length, green: m.filter(s => s.color === 'green').length, ai: S.ai_calls.length,"
+             " btn: [...document.querySelectorAll('#pane-fill .fill-toolbar button')].map(x => x.textContent).find(t => /mẫu đã nhớ/.test(t)) || null,"
+             " why: document.querySelectorAll('#pane-fill .fsi-why').length && [...document.querySelectorAll('#pane-fill .fsi-why')].some(x => /nhớ từ lần trước/.test(x.textContent))};")
+    print("gặp lại mẫu (nhớ):", mem)
+    shot("18d2_fill_memory")
+    if mem["n"] != ex["memSpots"] or mem["ai"] or not mem["btn"] or not mem["why"]:
+        fails.append(f"nhớ mẫu: lần 2 phải nạp đủ chỗ từ bộ nhớ, không gọi AI: {mem}")
     real = WEB / "golden" / "local" / "dien_mau"
     if (real / "mau.docx").exists() and (real / "ds_thuoc.xlsx").exists():
         # mẫu thật + Excel thật: bảng Phụ lục (chỉ in số đếm, không in nội dung)
@@ -505,7 +561,7 @@ def check_fill_flow(js, shot, b64, wait) -> list:
             print("bảng T2 trong file xuất:", nrows, "dòng; danh sách:", ls[0]["n"])
             if not ck or any(i in ("untouched", "xml", "table") and l == "error" for i, l, _ in ck) or nrows != ls[0]["n"] + 3:
                 fails.append(f"mẫu thật: bảng Phụ lục điền sai (dòng={nrows}, cần {ls[0]['n'] + 3} ở chế độ Track): {ck}")
-    js("TX.ui.dom.confirm = window.__cf; return true;")
+    js("TX.ui.dom.confirm = window.__cf; TX.app.saveFile = window.__sf; await TX.fill.forget(null); return true;")
     return fails
 
 

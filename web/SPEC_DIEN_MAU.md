@@ -458,6 +458,12 @@ Ví dụ dòng mẫu `| (...) | (...) | (...) | (...) |` → N dòng theo N bả
 - Gặp lại đúng vân tay + bộ trường chưa đổi → nạp spot `origin: "memory"`, không gọi AI, vẫn chạy kiểm 6.4 + quét 6.5.
 - Tối đa 200 mẫu, LRU. Xoá/xem ở Cấu hình.
 
+Đã làm (T058): khoá = vân tay + id bộ trường; `fieldset_hash` chỉ băm `fields` (đổi vùng chụp PDF / quy tắc không làm mất
+bộ nhớ). Mỗi spot lưu thêm `start/end/action`; khi nạp thử đúng offset cũ trước (chữ + `before` phải khớp), lệch thì tìm lại
+theo quote/before như spot AI. Nhớ cả dòng mẫu bảng lặp `{table, row, list, cells}`. Spot nhớ: id `m1…`, `confidence: high`,
+chờ duyệt (nút "Nhận N chỗ xanh (mẫu đã nhớ)"). Nạp tự động lần đầu vào bước 3; bộ trường đã đổi thì báo, không nạp.
+LRU theo lần dùng gần nhất. Log ghi `template.fingerprint`. Cấu hình › Điền mẫu: danh sách, Xoá, Xoá hết.
+
 ---
 
 ## 7. File log (JSON)
@@ -470,6 +476,7 @@ Tên: `<tên mẫu>_dienmau_YYYYMMDD_HHMMSS.json`. Không chứa API key, không
   "app_version": "0.7.0",
   "created_at": "2026-12-13T09:30:00+07:00",
   "template": { "name": "hop_dong_mau.docx", "sha256": "…", "fingerprint": "…", "paragraphs": 212 },
+  "semantic": { "at": "…", "sent": 42, "call": "c5", "warnings": [ { "spot": "s12", "kind": "role", "msg": "…" } ] },
   "lists": [ { "field": "ds_thuoc", "excel": { "name": "…xlsx", "sha256": "…", "sheet": "…", "header_row": 1,
                "start_row": 2, "map": { "ten_thuoc": "C" }, "filters": [ … ] }, "rows_in": 163, "rows_used": 12,
                "rows": [ { "excel_row": 7, "values": { … } } ] } ],
@@ -515,6 +522,11 @@ Với mỗi spot `accepted`, giá trị = `format(value, field.type, part)`:
 - Log `.json` cùng tên.
 - Báo cáo mapping: sheet Excel 1 trang (ExcelJS đã có): Chỗ · Đoạn (trích) · Trường · Giá trị · Nguồn · Tin cậy · Trạng thái.
 
+Đã làm (T059): nút "Báo cáo mapping (.xlsx)" ở bước 5, tên `<tên mẫu>_dienmau_<thời gian>_mapping.xlsx`. Mỗi spot 1 dòng theo
+thứ tự trong văn bản (cả spot bỏ/chờ); trích đoạn ±40 ký tự, chỗ điền trong `[…]`; giá trị = chữ đã ghi vào file (sau định
+dạng). Dòng mẫu bảng lặp: cột đã ghép, số dòng, file/sheet Excel. Tin cậy = nguồn chỗ (+ độ chắc của AI) + độ chắc giá trị AI
+đọc PDF + flag. Khổ ngang, vừa 1 trang bề ngang, dòng tiêu đề cố định + lọc.
+
 ---
 
 ## 9. Checklist (`TX.fill_check.run(before, after, session)`)
@@ -532,6 +544,13 @@ Với mỗi spot `accepted`, giá trị = `format(value, field.type, part)`:
 | `same_package` | mọi PDF cùng gói thầu với Word: số gói + mã hiệu khớp (vd TTK Gói 2 nạp cho HĐ Gói 1). Giá trị từ PDF lệch gói **tô đỏ**, chặn tick sẵn, nêu trong checklist review (chốt 2026-12-13) | Lỗi |
 | `trace` | mọi giá trị có `origin` + nguồn | Cảnh báo |
 | `semantic` (tuỳ chọn, AI) | gửi các câu đã điền **đã che lại** + tên trường; AI trả cảnh báo vai trò A/B, chức danh–người… **Chạy đầu bước 4** để cảnh báo hiện ngay trên chỗ user đang duyệt | Chỉ cảnh báo |
+
+`semantic` — đã làm (T060): nút "Kiểm ngữ nghĩa bằng AI…" ở thanh bước 4 (chỉ hiện khi AI bật + có key), xem trước rồi Gửi.
+Gửi: danh sách trường dùng + mỗi đoạn có chỗ điền (bản ghi thẳng), chỗ điền bọc `⟪id · trường⟫giá trị⟪/⟫`, kèm ≤ 2 đoạn
+phía trên làm "(ngữ cảnh)"; che lớp 1–2 (+3 nếu bật) với cả chữ đã ghi của trường nhạy cảm; còn `leaks` thì không gửi.
+Schema `{warnings:[{spot, kind: role|title_person|type|consistency|other, msg}]}`; spot không nằm trong danh sách đã gửi bị bỏ.
+Kết quả ở `session.semantic` (vào log), hiện "AI nghi: …" dưới từng chỗ + chip đếm; checklist thêm mục `semantic` mức Cảnh
+báo, không chặn. Quay về bước ≤ 3 thì xoá.
 
 MST checksum: dùng trọng số 31,29,23,19,17,13,7,5,3 — **kiểm với ≥ 20 MST thật trước khi để mức Lỗi**; trước đó Cảnh báo.
 Bấm vào mục checklist → cuộn tới chỗ trong bản xem trước.
@@ -612,13 +631,14 @@ API key **không** vào file sao lưu (`exportBackup` bỏ `ai.keys`). Disclaime
 | `fill.fieldsets` | bộ trường + hồ sơ PDF + cấu hình Excel theo trường danh sách (có `schema` version) | Có |
 | `fill.saved` | giá trị cố định nguồn `saved` (Bên B), `{ schema, values: { field: chuỗi } }` | Có |
 | `fill.lists` | cấu hình Excel theo trường danh sách (`<bộ trường>.<trường>`: sheet, dòng tiêu đề, ánh xạ, bộ lọc) | Có |
-| `fill.rules` | rule tìm chỗ điền | Có |
-| `fill.memory` | mẫu đã nhớ | Có |
+| `fill.memory` | mẫu đã nhớ `{ schema, items: [{ fingerprint, name, fieldset_id, fieldset_hash, spots, rows, saved_at, used_at }] }` | Có |
 | `fill.settings` | chế độ điền, lớp che, xem trước | Có |
 | `fill.session` | phiên đang làm (bytes Word/Excel ≤ 30 MB, ảnh trang 1) | Không |
-| `ai.settings` | nhà, model, dự phòng, bảng giá | Có |
+| `ai.settings` | nhà, model, dự phòng, bảng giá, giới hạn ngày | Không (theo máy, chốt khi code) |
 | `ai.keys` | API key | **Không** |
-| `ai.usage` | tổng token/chi phí theo ngày (90 ngày) | Có |
+| `ai.usage` | tổng token/chi phí theo ngày (90 ngày) | Không (theo máy) |
+
+Quy tắc tìm chỗ điền nằm trong bộ trường (`fieldset.rules`), không có key `fill.rules` riêng.
 
 Key lưu dạng chữ thường trong IndexedDB của trình duyệt — ghi rõ ở Cấu hình.
 

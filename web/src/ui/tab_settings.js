@@ -250,6 +250,34 @@
         this._fillFill();
       }), "soft");
       box.append(rows, el("div", { class: "row" }, imp));
+
+      // --- mẫu đã nhớ (§6.7)
+      const mem = TX.fill.memory();
+      box.append(el("div", { class: "subtitle", text: `Mẫu đã nhớ (${mem.length}/${TX.fill.MEMORY_MAX})` }),
+        el("div", { class: "muted small", text: "Lưu sau mỗi lần xuất .docx: vị trí chỗ điền + tên trường (không lưu giá trị). " +
+          "Gặp lại đúng mẫu đó với bộ trường chưa đổi thì nạp sẵn ở bước 3, không gọi AI. Quá 200 mẫu thì bỏ mẫu lâu không dùng nhất." }));
+      const mrows = el("div", { class: "fill-fs-list fill-mem-list" });
+      const day = (x) => (x ? new Date(x).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }) : "");
+      const fsName = (id) => (TX.fill.fieldset(id) || { name: id }).name;
+      for (const m of mem) {
+        const del = D.button("Xoá", () => D.guard(del, "Không xoá được", async () => {
+          await TX.fill.forget(m.fingerprint, m.fieldset_id);
+          this._fillFill();
+        }), "soft");
+        mrows.append(el("div", { class: "fill-fs-row" },
+          el("div", { class: "grow" }, el("b", { text: m.name }),
+            el("div", { class: "muted small", text: `${fsName(m.fieldset_id)} · ${m.spots.length} chỗ` + (m.rows && m.rows.length ? ` + ${m.rows.length} bảng lặp` : "") +
+              ` · lưu ${day(m.saved_at)} · dùng ${day(m.used_at)} · vân tay ${m.fingerprint.slice(0, 8)}` })),
+          del));
+      }
+      if (!mem.length) mrows.append(el("div", { class: "muted small", text: "Chưa có mẫu nào." }));
+      const clr = D.button("Xoá hết mẫu đã nhớ", () => D.guard(clr, "Không xoá được", async () => {
+        if (!(await D.confirm("Xoá hết mẫu đã nhớ?", `${mem.length} mẫu sẽ phải tìm chỗ điền lại từ đầu.`))) return;
+        await TX.fill.forget(null);
+        this._fillFill();
+      }), "danger");
+      clr.disabled = !mem.length;
+      box.append(mrows, el("div", { class: "row" }, clr));
     }
 
     async _editFieldset(fs) {
