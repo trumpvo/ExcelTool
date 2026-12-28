@@ -10,7 +10,10 @@ test("bộ trường có sẵn hợp lệ và đủ các trường của spec §
   const names = new Set(fs.fields.map((f) => f.name));
   for (const n of ["qd_so", "qd_ngay", "ma_hieu", "goi_thau_so", "tct_so", "tct_ngay", "ttk_so", "ttk_ngay",
     "ben_b_ten", "ben_b_mst", "hd_so", "hd_ngay_ky", "hd_hieu_luc", "thoi_han_thanh_toan", "thoi_gian_thang",
-    "hd_so_day_du", "hd_den_ngay", "gia_hd", "ds_thuoc"]) assert.ok(names.has(n), n);
+    "hd_den_ngay", "gia_hd", "ds_thuoc"]) assert.ok(names.has(n), n);
+  assert.ok(!names.has("hd_so_day_du"), "số HĐ nhập đầy đủ ở hd_so (2026-12-14)");
+  for (const n of ["ttk_so", "ttk_ngay"]) assert.strictEqual(fs.fields.find((f) => f.name === n).required, false, `${n} không bắt buộc`);
+  assert.deepStrictEqual(fs.profiles.find((p) => p.id === "thoa_thuan_khung").required, [], "file TTK không bắt buộc");
   assert.deepStrictEqual(fs.profiles.map((p) => p.id), ["qd_phe_duyet", "thu_chap_thuan", "thoa_thuan_khung"]);
   assert.deepStrictEqual(fs.rules.map((r) => r.id), ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11"]);
   const ds = fs.fields.find((f) => f.name === "ds_thuoc");
@@ -31,7 +34,6 @@ test("trường suy ra của bộ có sẵn tính đúng", () => {
   const by = Object.fromEntries(fs.fields.map((f) => [f.name, f]));
   const v = { hd_so: "05/ABC 2026", qd_so: "99", hd_ngay_ky: "17/11/2026", thoi_gian_thang: "36" };
   const get = (k) => v[k];
-  assert.strictEqual(TX.fill_fields.derive(by.hd_so_day_du.derive, get), "05/ABC 2026 – QĐ 99");
   assert.strictEqual(TX.fill_fields.derive(by.hd_tu_ngay.derive, get), "17/11/2026");
   assert.strictEqual(TX.fill_fields.derive(by.hd_den_ngay.derive, get), "16/11/2029");
   assert.strictEqual(TX.fill_fields.derive(by.gia_hd.derive, get,

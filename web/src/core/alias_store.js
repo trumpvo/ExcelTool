@@ -56,7 +56,8 @@
   // alias_store.py: rematch
   /** Đối chiếu lại các dòng (sau khi AliasMap đổi). Giữ nguyên quyết định người duyệt cũ.
    *  index: MasterIndex đã dựng lại với aliasRows mới. */
-  function rematch(index, results, th_match, th_review) {
+  // opts.mark_duplicates=false: CHỈ BẢN WEB (cấu hình reviewDuplicateRows) — mặc định như Python
+  function rematch(index, results, th_match, th_review, opts = {}) {
     const out = [];
     for (const r of results) {
       if (r.parsed === null || r.parsed === undefined) {
@@ -70,7 +71,7 @@
       if (r.chosen_codes && r.chosen_codes.length && r.chosen_codes.every((k) => codes.has(k))) n.chosen_codes = [...r.chosen_codes];
       out.push(n);
     }
-    TX.matcher.mark_duplicate_matches(out);           // alias_store.py: rematch
+    if (opts.mark_duplicates !== false) TX.matcher.mark_duplicate_matches(out);           // alias_store.py: rematch
     return out;
   }
 

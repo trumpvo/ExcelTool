@@ -1,5 +1,8 @@
 """Sinh web/data/seed.js — master hạt giống đóng kèm bản HTML (giống packaging/seed/toolexcel.db của bản exe).
 
+LƯU Ý (2026-12-28): bản web đã đổi master gốc sang 68 sp sheet "Full thầu" — sinh bằng web/tools/make_seed_xlsx.cjs.
+Chạy script này sẽ GHI ĐÈ lại master 748 sp của Python (golden đã dùng bản chụp tests/fixtures/seed_golden.js).
+
 Chạy:  .venv/bin/python web/tools/make_seed.py
 
 Chỉ chứa: danh sách sản phẩm (C, D, K, L + số dòng), special_rules.json, thông tin lần nạp

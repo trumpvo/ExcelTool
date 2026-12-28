@@ -122,3 +122,22 @@ test("pdf_info: số trang, sha256 (không đọc chữ cả file)", async () =>
   assert.match(info.sha256, /^[0-9a-f]{64}$/);
   await assert.rejects(F.pdf_info(Buffer.from("not a pdf"), "x.pdf"), /Không mở được file PDF/);
 });
+
+test("log ghi thẳng vào thư mục đã chọn, không hỏi; chưa chọn / không cho quyền -> báo để tải về", async () => {
+  const real = TX.fill.logDir;
+  const files = {};
+  const mk = (perm, ask) => ({ name: "LogDienMau", async queryPermission() { return perm; }, async requestPermission() { return ask; },
+    async getFileHandle(n, o) { assert.ok(o && o.create); return { async createWritable() { let b = ""; return { async write(t) { b += t; }, async close() { files[n] = b; } }; } }; } });
+  try {
+    TX.fill.logDir = () => null;
+    assert.deepStrictEqual(await TX.fill.writeToLogDir("a.json", "{}"), { ok: false, why: "none" });
+    TX.fill.logDir = () => mk("granted");
+    assert.deepStrictEqual(await TX.fill.writeToLogDir("a.json", '{"x":1}'), { ok: true, folder: "LogDienMau" });
+    assert.strictEqual(files["a.json"], '{"x":1}');
+    TX.fill.logDir = () => mk("prompt", "granted");
+    assert.ok((await TX.fill.writeToLogDir("b.json", "{}")).ok);
+    TX.fill.logDir = () => mk("prompt", "denied");
+    assert.deepStrictEqual(await TX.fill.writeToLogDir("c.json", "{}"), { ok: false, why: "denied", folder: "LogDienMau" });
+    assert.ok(!("c.json" in files));
+  } finally { TX.fill.logDir = real; }
+});

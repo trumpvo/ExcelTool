@@ -26,7 +26,7 @@ function fakeClaude(reply) {
   return bodies;
 }
 
-test("locate: văn bản gửi đi đã che giá trị đã biết; AI không cấp giá trị; kiểm + gộp với quét", async () => {
+test("locate: lược mục Bên A, che giá trị đã biết; AI trả đoạn có tag -> chỗ điền; AI không cấp giá trị; gộp với quét", async () => {
   await TX.store.open({ prefer: "memory" });
   await TX.ai.saveSettings({ enabled: true, provider: "claude", fallback: null, daily_usd: 5 });
   await TX.ai.setKey("claude", "sk-test");
@@ -42,17 +42,19 @@ test("locate: văn bản gửi đi đã che giá trị đã biết; AI không c�
   const req = F.locateRequest(s, FSL, doc);
   assert.deepStrictEqual(req.leaks, []);
   assert.strictEqual(req.chunks.length, 1);
-  assert.ok(req.chunks[0].text.includes("[¶5] Tên đơn vị: <TEN_1>"), req.chunks[0].text.slice(0, 400));
+  assert.ok(req.chunks[0].text.includes("[¶4–¶6] ⟦BÊN A — đã lược, giữ nguyên⟧"), req.chunks[0].text.slice(0, 600));
+  assert.ok(!req.chunks[0].text.includes("[¶5]") && !req.chunks[0].text.includes("Căn cứ Quyết định số 153"), "nội dung Bên A không gửi");
+  assert.deepStrictEqual([req.party.found, req.party.range, req.party.layer3], [true, "¶4–¶6", false]);
 
   const bodies = fakeClaude((b) => ({
     rows: [],
-    spots: [
-      { para: "¶2", quote: "(...)", before: "Số: ", field: "so_hd", part: "full", action: "replace", rule: "R1", confidence: "high" },
-      { para: "¶5", quote: "<TEN_1>", before: "Tên đơn vị: ", field: "ten_a", part: "full", action: "replace", rule: "R6", confidence: "high" },
-      { para: "¶11", quote: "<MST_7>", before: "Mã số thuế: ", field: "mst_b", part: "full", action: "replace", rule: "R2", confidence: "high" },
-      { para: "¶8", quote: "[ghi tên nhà thầu trúng thầu]", before: "Tên nhà thầu ", field: "", part: "full", action: "delete", rule: "R7", confidence: "high" },
+    paras: [
+      { para: "¶2", text: "Số: {so_hd}/HĐ-TEST", rule: "R1", confidence: "high" },
+      { para: "¶5", text: "Tên đơn vị: {ten_a}", rule: "R6", confidence: "high" },          // mục Bên A -> bỏ
+      { para: "¶11", text: "Mã số thuế: <MST_7> {mst_b}", rule: "R2", confidence: "high" },  // mã bịa -> đỏ
+      { para: "¶8", text: "Tên nhà thầu {-}:", rule: "R7", confidence: "high" },
     ],
-    unsure: [{ para: "¶15", quote: "<x>", reason: "không rõ" }],
+    unsure: [{ para: "¶15", quote: "<x>", reason: "không rõ" }, { para: "¶5", quote: "x", reason: "Bên A -> bỏ" }],
   }));
   try {
     await assert.rejects(F.locate(s, FSL, doc), /xem trước/);
@@ -62,11 +64,12 @@ test("locate: văn bản gửi đi đã che giá trị đã biết; AI không c�
     const sent = JSON.stringify(bodies[0]);
     for (const v of ["Công ty Mẫu Thử A", "CÔNG TY MẪU THỬ A", "0312345678", "05/ABC 2026"]) assert.ok(!sent.includes(v), "lọt: " + v);
     assert.strictEqual(bodies[0].max_tokens, 8000);
-    assert.ok(bodies[0].output_config.format.schema.properties.spots);
-    assert.deepStrictEqual([r.added, r.red, r.unsure], [4, 1, 1]);
+    assert.ok(bodies[0].output_config.format.schema.properties.paras);
+    assert.deepStrictEqual([r.added, r.red, r.unsure, r.dropped_party], [3, 1, 1, 1]);
     const ai = s.spots.filter((x) => x.origin === "ai");
     const by = (p) => ai.find((x) => x.para === p);
-    assert.deepStrictEqual([by("¶5").quote, by("¶5").color], ["CÔNG TY MẪU THỬ A", "green"], "mã che đổi ngược về chữ trong mẫu");
+    assert.ok(!by("¶5"), "không có chỗ điền trong mục Bên A");
+    assert.deepStrictEqual([by("¶2").quote, by("¶2").field, by("¶2").action, by("¶2").color], ["(...)", "so_hd", "replace", "green"]);
     assert.deepStrictEqual(by("¶11").flags, ["not_found"], "mã bịa");
     assert.deepStrictEqual([by("¶8").action, by("¶8").field, by("¶8").color], ["delete", null, "green"]);
     assert.ok(!s.spots.some((x) => x.origin === "scan" && x.para === "¶2" && x.status === "pending"), "quét trùng chỗ AI bị gộp");
@@ -76,11 +79,11 @@ test("locate: văn bản gửi đi đã che giá trị đã biết; AI không c�
     assert.strictEqual(s.ai_calls.at(-1).ok, true);
 
     // chạy lại: chỗ đã nhận giữ nguyên, chỗ AI chờ duyệt thay mới (không nhân đôi)
-    F.setSpot(s, FSL, by("¶5").id, { status: "accepted" });
+    F.setSpot(s, FSL, by("¶2").id, { status: "accepted" });
     await F.locate(s, FSL, doc);
-    assert.strictEqual(s.spots.filter((x) => x.para === "¶5").length, 1);
-    assert.strictEqual(s.spots.find((x) => x.para === "¶5").status, "accepted");
-    assert.strictEqual(s.spots.filter((x) => x.para === "¶2" && x.origin === "ai").length, 1);
+    assert.strictEqual(s.spots.filter((x) => x.para === "¶2").length, 1);
+    assert.strictEqual(s.spots.find((x) => x.para === "¶2").status, "accepted");
+    assert.strictEqual(s.spots.filter((x) => x.para === "¶8" && x.origin === "ai").length, 1);
   } finally { TX.ai._fetch = undefined; await TX.ai.setKey("claude", ""); await TX.ai.saveSettings({ enabled: false }); }
 });
 

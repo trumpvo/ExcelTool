@@ -47,7 +47,11 @@
     const parsed = [];
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
-      parsed.push(TX.parser.parse_row(i, r.SourceRow, r.ActiveIngredient || "", r.Strength || ""));
+      const pr = TX.parser.parse_row(i, r.SourceRow, r.ActiveIngredient || "", r.Strength || "");
+      // CHỈ BẢN WEB: cột Đường dùng / Dạng bào chế của input (nếu chọn) — dùng phân hạng khi trùng HC + HL
+      if (r.Route) pr.extra.route = r.Route;
+      if (r.DosageForm) pr.extra.dosage_form = r.DosageForm;
+      parsed.push(pr);
       if (i % YIELD_EVERY === 0) {
         if (!cb(PHASE_PARSE, i, rows.length)) { out.cancelled = true; return out; }
         await _tick();
@@ -66,7 +70,8 @@
       }
     }
     cb(PHASE_MATCH, parsed.length, parsed.length);
-    TX.matcher.mark_duplicate_matches(results);      // pipeline.py: nhiều dòng tự khớp cùng 1 sản phẩm -> Cần duyệt
+    // pipeline.py: nhiều dòng tự khớp cùng 1 sản phẩm -> Cần duyệt. Bản web mặc định TẮT (opts.mark_duplicates=false, xem app.js)
+    if (opts.mark_duplicates !== false) TX.matcher.mark_duplicate_matches(results);
     out.results = results;
     return out;
   }

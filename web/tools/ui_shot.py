@@ -104,16 +104,16 @@ def check_decide_flow(js, shot=lambda _n: None) -> list:
 
 
 def check_master_edit(js, shot=lambda _n: None) -> list:
-    """Tab Master: tiêu đề tiếng Việt; chỉ 3 cột sửa được; sửa -> hiện Update; Huỷ không đổi gì;
+    """Tab Master: tiêu đề tiếng Việt; chỉ 5 cột sửa được (+ Dạng bào chế, Đường dùng 2026-12-28); sửa -> hiện Update; Huỷ không đổi gì;
     Update -> bóc tách lại (cột Sau bóc tách đổi) và đối chiếu dùng dữ liệu mới."""
     fails = []
     hd = js("return TX.ui.debug.headers();")
-    if hd[:4] != ["Mã Sản Phẩm", "Tên Sản Phẩm", "Tên Hoạt Chất", "Nồng độ - Hàm lượng"]:
-        fails.append(f"tiêu đề cột: {hd[:4]}")
-    opens = js("return [0,1,2,3,4,5].map(c => TX.ui.debug.editorOpenAt(0, c));")
-    if opens != [False, True, True, True, False, False]:
-        fails.append(f"cột mở ô sửa khi bấm đúp: {opens} (chỉ được cột 2-4)")
-    js("TX.ui.debug.setSearch('Atorvastatin', ''); return true;")      # sản phẩm 1 hoạt chất
+    if hd[:6] != ["Mã Sản Phẩm", "Tên Sản Phẩm", "Tên Hoạt Chất", "Nồng độ - Hàm lượng", "Dạng bào chế", "Đường dùng"]:
+        fails.append(f"tiêu đề cột: {hd[:6]}")
+    opens = js("return [0,1,2,3,4,5,6,7].map(c => TX.ui.debug.editorOpenAt(0, c));")
+    if opens != [False, True, True, True, True, True, False, False]:
+        fails.append(f"cột mở ô sửa khi bấm đúp: {opens} (chỉ được cột 2-6)")
+    js("TX.ui.debug.setSearch('Fluticason', ''); return true;")      # sản phẩm 1 hoạt chất (master 68 sp)
     k = js("for (let i = 0; ; i++) { const r = TX.ui.debug.rowAt(i); if (!r) return -1;"
            " if (r.Parsed && !r.Parsed.includes('+') && !r.IsSpecial) return i; }")
     if k is None or k < 0:
@@ -282,6 +282,12 @@ def check_fill_tab(js, shot, b64) -> list:
     if not js("return document.querySelectorAll('#pane-fill .docv .spot-red').length > 0;"):
         fails.append("bản xem trước phải tô các chỗ quét được")
     shot("17b_fill_gate_ok")
+    hd = js("const r = document.querySelector('#pane-fill'); const h = r.querySelector('.fill-head'), hr = r.querySelector('.fill-head-r');"
+            "const t = r.querySelector('.fill-word').textContent;"
+            "return {next: !!(hr && hr.querySelector('.btn-primary')), ratio: h && hr ? Math.round(100 * hr.getBoundingClientRect().width / h.getBoundingClientRect().width) : 0,"
+            " quiet: !/Đọc được:|Do Microsoft|Font:/.test(t), noFs: !/Bộ trường|Danh sách Excel/.test(r.querySelector('.fill-cards').textContent)};")
+    if not hd["next"] or not 28 <= hd["ratio"] <= 38 or not hd["quiet"] or not hd["noFs"]:
+        fails.append(f"đầu bước: Tiếp ở bên phải (1/3), ẩn dòng Đạt đọc được/Word/font: {hd}")
     real = WEB / "golden" / "local" / "dien_mau"
     if (real / "mau.docx").exists():
         js("TX.ui.debug.fillTab.session.template.confirmed = false; return true;")
@@ -366,10 +372,13 @@ def check_fill_ai(js, shot, b64, wait) -> list:
             " dc:null, dcn:null, tct:'1234'};"
             "window.__aiBodies = []; TX.ai._fetch = async (url, init) => { const b = JSON.parse(init.body); window.__aiBodies.push(b);"
             " const props = b.output_config.format.schema.properties; let out = {};"
-            " if (props.spots) out = {rows: [], unsure: [], spots: [{para: '¶2', quote: '(...)', before: 'Số: ', field: 'hd_so', part: 'full', action: 'replace', rule: 'R1', confidence: 'high'},"
-            "   {para: '¶3', quote: '……', before: '', field: 'hd_ngay_ky', part: 'd', action: 'replace', rule: 'R3', confidence: 'high'}]};"
-            " else for (const k of Object.keys(props)) out[k] = k === '?' ? [] : (k in V ? V[k] : 'X');"
-            " if (b.output_config.format.schema.properties.so && b.system && /thỏa thuận|Thỏa thuận/.test(b.messages[0].content[1].text)) out.so = '05/2026-01';"
+            " if (props.paras) out = {rows: [], unsure: [], paras: [{para: '¶2', text: 'Số: {hd_so}/HĐ-TEST', rule: 'R1', confidence: 'high'},"
+            "   {para: '¶3', text: 'Hôm nay, ngày {hd_ngay_ky:d} tháng …… năm 2026, tại (địa điểm ký), chúng tôi gồm:', rule: 'R3', confidence: 'high'},"
+            "   {para: '¶5', text: 'Tên đơn vị: {ben_b_ten}', rule: 'R6', confidence: 'high'}]};"
+            " else if (props.a1) { const c = b.messages[0].content; Object.keys(props).forEach((a, i) => { const o = {};"
+            "   for (const k of Object.keys(props[a].properties)) o[k] = k === '?' ? [] : (k in V ? V[k] : 'X');"
+            "   if (/thỏa thuận|Thỏa thuận/i.test(c[2 * i].text)) o.so = '05/2026-01';"
+            "   if (/Thư chấp thuận/i.test(c[2 * i].text) && 'qd' in o) o.qd = '98'; out[a] = o; }); }"
             " return new Response(JSON.stringify({id:'m', type:'message', role:'assistant', model:'claude-haiku-5-5', stop_reason:'end_turn',"
             " content:[{type:'text', text: JSON.stringify(out)}], usage:{input_tokens: 600, output_tokens: 40}}), {status: 200, headers: {'content-type':'application/json'}}); };")
     try:
@@ -378,17 +387,52 @@ def check_fill_ai(js, shot, b64, wait) -> list:
            "TX.ui.debug.fillGo(1); return true;")
         js("await TX.ui.debug.fillReadAll(); return true;", 60)
         r = js("const S = TX.ui.debug.fillTab.session, v = S.values;"
-               "const btn = [...document.querySelectorAll('#pane-fill .fill-toolbar button')].find(b => /chắc chắn/.test(b.textContent));"
+               "const btn = document.querySelector('#pane-fill .fv-group-h .btn');"
+               "const b0 = window.__aiBodies[0], ct = b0 ? b0.messages[0].content : [];"
                "return {calls: S.ai_calls.length, ok: S.ai_calls.filter(c => c.ok).length, bodies: window.__aiBodies.length,"
-               " img: window.__aiBodies.every(b => b.messages[0].content[0].type === 'image' && b.max_tokens === 200),"
+               " img: ct.filter(p => p.type === 'image').length === 3 && b0.max_tokens === 600,"
+               " perImgBtn: [...document.querySelectorAll('#pane-fill .fill-read button')].some(x => /bằng AI/.test(x.textContent)),"
+               " folded: !!document.querySelector('#pane-fill .fill-reads.folded') && !document.querySelector('#pane-fill .fill-reads .fill-read'),"
                " qd_so: v.qd_so && {tick: v.qd_so.tick, hw: v.qd_so.handwritten, st: v.qd_so.status, reads: (v.qd_so.reads||[]).length},"
                " ma_hieu: v.ma_hieu && v.ma_hieu.reads.length, btn: btn && btn.textContent,"
                " chips: document.querySelectorAll('#pane-fill .fv-ai').length};")
         print("đọc bằng AI giả:", r)
-        if r["calls"] != 3 or r["ok"] != 3 or not r["img"] or not r["qd_so"] or r["qd_so"]["tick"] or not r["qd_so"]["hw"] or r["qd_so"]["reads"] != 2 or r["ma_hieu"] != 3 or not r["chips"]:
+        if r["calls"] != 1 or r["ok"] != 1 or r["bodies"] != 1 or not r["img"] or r["perImgBtn"] or not r["folded"] or not r["qd_so"] or r["qd_so"]["tick"] or not r["qd_so"]["hw"] or r["qd_so"]["reads"] != 2 or r["ma_hieu"] != 3 or not r["chips"]:
             fails.append(f"đọc PDF bằng AI (giả) sai: {r}")
+        shot("18j0_fill_reads_folded")
+        op = js("document.querySelector('#pane-fill .fill-reads-tog').click();"
+                "return document.querySelectorAll('#pane-fill .fill-reads .fill-read').length;")
+        if op != 3:
+            fails.append(f"bấm mở thẻ ảnh phải hiện lại 3 ảnh: {op}")
+        js("document.querySelector('#pane-fill .fill-reads-tog').click(); return true;")
         js("document.querySelector('#pane-fill .fill-vtbl').scrollIntoView(); return true;")
         shot("18j_fill_ai_values")
+        # giá trị AI: ô khoá; lệch giữa PDF -> ô đỏ + "Có cảnh báo"; modal có ảnh + khối lệch; Lưu & xác nhận -> hết đỏ
+        mv = js("const tr = () => document.querySelector('#pane-fill tr[data-field=\"qd_so\"]');"
+                "const i0 = tr().querySelector('input'), before = {dis: i0.disabled, red: i0.classList.contains('fv-warnbox'), warnChip: /Có cảnh báo/.test(tr().textContent),"
+                " inlineMis: /Lệch giữa các PDF/.test(tr().textContent)};"
+                "const d0 = TX.ui.dom.dialog; let dlg = null; TX.ui.dom.dialog = async (o) => { dlg = {title: o.title, img: !!o.content.querySelector('img'),"
+                " mis: o.content.querySelectorAll('.fv-mis-row').length, btns: o.buttons.map(b => b.label)}; return true; };"
+                "tr().querySelector('.fv-aibtn').click(); await new Promise(r => setTimeout(r, 300)); TX.ui.dom.dialog = d0;"
+                "const i1 = tr().querySelector('input');"
+                "return {before, dlg, after: {red: i1.classList.contains('fv-warnbox'), st: TX.ui.debug.fillTab.session.values.qd_so.status}};")
+        print("giá trị AI (modal):", mv)
+        b0, dg = mv["before"], mv["dlg"] or {}
+        if not b0["dis"] or not b0["red"] or not b0["warnChip"] or b0["inlineMis"] or not dg.get("img") or dg.get("mis") != 2 \
+                or "Lưu & xác nhận" not in dg.get("btns", []) or mv["after"]["red"] or mv["after"]["st"] != "confirmed":
+            fails.append(f"giá trị AI đọc PDF: ô khoá/đỏ khi lệch, modal có ảnh + khối lệch, xác nhận xong hết đỏ: {mv}")
+        # một nút "Xác nhận tất cả Từ PDF" ở dòng nhóm (không còn nút từng dòng); có cảnh báo -> hỏi lại 1 lần
+        cp = js("const S = TX.ui.debug.fillTab.session; const pdfF = TX.ui.debug.fillTab.fs.fields.filter(f => f.source === 'pdf').map(f => f.name);"
+                "const rowBtns = [...document.querySelectorAll('#pane-fill tr[data-field] .fv-stc button')].filter(b => b.textContent === 'Xác nhận').length;"
+                "const b = document.querySelector('#pane-fill .fv-group-h .btn'); const label = b.textContent;"
+                "const c0 = TX.ui.dom.confirm; let asked = null; TX.ui.dom.confirm = async (t, m) => { asked = m; return true; };"
+                "b.click(); await new Promise(r => setTimeout(r, 300)); TX.ui.dom.confirm = c0;"
+                "const left = pdfF.filter(n => S.values[n] && S.values[n].status === 'pending' && S.values[n].value);"
+                "return {label, rowBtns, asked: !!asked, left, after: document.querySelector('#pane-fill .fv-group-h .btn').textContent};")
+        print("xác nhận Từ PDF (1 nút):", cp)
+        if not cp["label"].startswith("Xác nhận tất cả Từ PDF") or cp["rowBtns"] or cp["left"] or cp["after"] != "Đã xác nhận Từ PDF":
+            fails.append(f"bước 2: 1 nút xác nhận cho nhóm Từ PDF, không còn nút từng dòng: {cp}")
+        shot("18j2_fill_pdf_confirmed")
         # bước 3: Tìm bằng AI (văn bản đã che, AI giả). Đẩy trạng thái sang S2 để mở bước 3 (giá trị không quan trọng ở đây).
         loc = js("const T = TX.ui.debug.fillTab, S = T.session; S.state = 'S2'; S.spots = [];"
                  "TX.fill.startSpots(S, TX.fill_spots.scan(T.doc.parts), T.fs, T.doc); T.go(2);"
@@ -396,11 +440,14 @@ def check_fill_ai(js, shot, b64, wait) -> list:
                  "const b = window.__aiBodies[n0]; const sent = b ? JSON.stringify(b) : '';"
                  "const known = TX.fill.values(S, T.fs); const leaked = Object.entries(known).filter(([k, v]) => typeof v === 'string' && v.length >= 6 && sent.includes(v)).map(([k]) => k);"
                  "const ai = S.spots.filter(x => x.origin === 'ai');"
+                 "const msg = b ? JSON.stringify(b.messages) : '';"
                  "return {sent: !!b, max: b && b.max_tokens, leaked, ai: ai.map(x => [x.para, x.color, x.flags.join('+')]),"
-                 " green: [...document.querySelectorAll('#pane-fill .fill-toolbar button')].some(x => /chỗ xanh \\(AI\\)/.test(x.textContent)),"
+                 " partyOmitted: msg.includes('đã lược') && !msg.includes('CÔNG TY MẪU THỬ A') && !msg.includes('[¶5]'),"
+                 " green: ai.length > 0 && ai.every(x => x.status === 'accepted'), st: ai.map(x => x.status).join(','),"
                  " calls: S.ai_calls.filter(c => c.kind === 'locate').length};")
         print("bước 3 Tìm bằng AI (giả):", loc)
-        if not loc["sent"] or loc["max"] != 8000 or loc["leaked"] or len(loc["ai"]) != 2 or not loc["green"]:
+        if not loc["sent"] or loc["max"] != 8000 or loc["leaked"] or len(loc["ai"]) != 2 or not loc["green"] or not loc["partyOmitted"] \
+                or any(p == "¶5" for p, _, _ in loc["ai"]) or any(c != "green" for _, c, _ in loc["ai"]):
             fails.append(f"bước 3 Tìm bằng AI sai: {loc}")
         shot("18k_fill_ai_locate")
     finally:
@@ -416,40 +463,93 @@ def check_fill_flow(js, shot, b64, wait) -> list:
     fx = WEB / "tests" / "fixtures" / "docx"
     load = lambda kind, path: js(f"await TX.ui.debug.fillLoad{kind}({json.dumps(path.name)}, __ab({json.dumps(b64(str(path)))})); return true;", 60)
     st = lambda: js("return TX.ui.debug.fillState();")
+    if js("return /Mở lại từ file log/.test(document.querySelector('#pane-fill').textContent);"):
+        fails.append("bước 1 vẫn còn mục 'Mở lại từ file log'")
     js("window.__cf = TX.ui.dom.confirm; TX.ui.dom.confirm = async () => true; await TX.fill.forget(null);"
        "window.__sf = TX.app.saveFile; TX.app.saveFile = async (name, mime, ext, desc, produce) => {"
        " const d = await produce(); window.__saved = {name, n: d.byteLength || d.length}; window.__savedData = d; return {fileName: name, how: 'download'}; };"
+       "window.__saved0 = TX.fill.savedValues(); await TX.fill.setSavedValues({ben_b_ten: 'CÔNG TY THỬ CẤU HÌNH'});"
        "return true;")
     load("Word", fx / "placeholders.docx")
     js("await TX.ui.debug.fillConfirm(); await TX.ui.debug.fillNext(); return true;")
+    grp = js("const T = TX.ui.debug.fillTab; const by = (n) => (T.fs.fields.find(f => f.name === n) || {}).source || null;"
+             "return {kcb: by('ma_kcb'), uq_so: by('uq_so'), uq_ngay: by('uq_ngay'), row: !!document.querySelector('#pane-fill tr[data-field=\"ma_kcb\"]')};")
+    if grp["kcb"] or grp["row"] or grp["uq_so"] != "saved" or grp["uq_ngay"] != "saved":
+        fails.append(f"bỏ Mã KCB nhập tay; giấy ủy quyền thuộc Cấu hình: {grp}")
+    fx_ = js("const tr = document.querySelector('#pane-fill tr[data-field=\"ben_b_ten\"]'); const i = tr && tr.querySelector('input');"
+             "return {disabled: !!(i && i.disabled), val: i && i.value, chip: tr && /Từ Cấu hình/.test(tr.textContent), btn: tr && /Xác nhận/.test(tr.textContent),"
+             " st: TX.ui.debug.fillTab.session.values.ben_b_ten && TX.ui.debug.fillTab.session.values.ben_b_ten.status};")
+    print("bước 2 giá trị từ Cấu hình:", fx_)
+    if not fx_["disabled"] or not fx_["chip"] or fx_["btn"] or fx_["st"] != "confirmed":
+        fails.append(f"giá trị từ Cấu hình phải tự xác nhận và khoá ô: {fx_}")
     sample = {"date": "01/12/2026", "money": "1000000", "number": "1", "mst": "0100109106", "phone": "0901234567",
               "email": "a@b.vn"}
     fields = js("return TX.ui.debug.fillTab.fs.fields.map(f => [f.name, f.type, f.source, !!f.required, f.fill !== false]);")
     for name, typ, src, req, fill in fields:
         if typ == "list":
             js(f"TX.ui.debug.fillSkipList({json.dumps(name)}); return true;")
-        elif src != "derived" and req and fill:
+        elif src != "derived" and req and fill and name != "ben_b_ten":
             js(f"TX.ui.debug.fillSetValue({json.dumps(name)}, {json.dumps(sample.get(typ, 'Mẫu ' + name))}); return true;")
-    js("TX.ui.debug.fillConfirmValues(); return true;")
+    js("TX.ui.debug.fillConfirmValues(); await TX.fill.setSavedValues(window.__saved0 || {}); return true;")
     s = st()
     n_rows = js("return document.querySelectorAll('#pane-fill .fill-vtbl tbody tr[data-field]').length;")
+    dt = js("const q = () => document.querySelector('#pane-fill tr[data-field=\"hd_ngay_ky\"] input');"
+            "const i = q(), before = {type: i.type, value: i.value};"
+            "i.value = '5.12.2026'; i.dispatchEvent(new Event('change', {bubbles: true}));"
+            "await new Promise(r => setTimeout(r, 200));"
+            "const v = TX.ui.debug.fillTab.session.values.hd_ngay_ky; const after = {type: q().type, value: q().value, saved: v && v.value};"
+            "TX.ui.debug.fillSetValue('hd_ngay_ky', '01/12/2026'); return {before, after};")
+    print("ô ngày:", dt)
+    if dt["before"] != {"type": "text", "value": "01/12/2026"} or dt["after"]["saved"] != "05/12/2026" or dt["after"]["value"] != "05/12/2026":
+        fails.append(f"ô ngày (Ngày ký HĐ) phải là ô chữ dd/mm/yyyy (không dùng type=date — trùng lịch trình duyệt), gõ 5.12.2026 lưu 05/12/2026: {dt}")
+    dp = js("const q = () => document.querySelector('#pane-fill tr[data-field=\"hd_ngay_ky\"] input'); q().click();"
+            "await new Promise(r => setTimeout(r, 100)); const pop = document.querySelector('.dp-pop');"
+            "if (!pop) return {open: false}; const w = pop.getBoundingClientRect().width;"
+            "const b = pop.querySelector('.dp-day[data-iso=\"2026-12-15\"]'); b.click();"
+            "await new Promise(r => setTimeout(r, 200)); const v = TX.ui.debug.fillTab.session.values.hd_ngay_ky;"
+            "const r = {open: true, w, closed: !document.querySelector('.dp-pop'), saved: v && v.value};"
+            "q().scrollIntoView({block: 'center'}); await new Promise(r => setTimeout(r, 150)); q().click();"
+            "await new Promise(r => setTimeout(r, 100)); const p2 = document.querySelector('.dp-pop'); r.reopen = !!p2;"
+            "r.inView = !!p2 && p2.getBoundingClientRect().bottom <= innerHeight && p2.getBoundingClientRect().top >= 0;"
+            "r.nativeDate = document.querySelectorAll('input[type=date]').length;"
+            "const t = document.createElement('div'); t.append(TX.ui.dom.valueInput('date', '')); const ti = t.firstChild;"
+            "ti.value = '05'; ti.dispatchEvent(new InputEvent('input', {inputType: 'insertText'}));"
+            "ti.value += '1'; ti.dispatchEvent(new InputEvent('input', {inputType: 'insertText'}));"
+            "ti.value += '2'; ti.dispatchEvent(new InputEvent('input', {inputType: 'insertText'})); r.typed = ti.value; return r;")
+    print("lịch chọn ngày:", dp)
+    if not dp.get("open") or not dp.get("reopen") or not dp.get("inView") or dp.get("nativeDate") or dp.get("typed") != "05/12/" or dp["w"] < 340 or not dp["closed"] or dp["saved"] != "15/12/2026":
+        fails.append(f"lịch chọn ngày của tool phải mở khi bấm ô, rộng ≥340px, chọn ngày thì lưu dd/mm/yyyy: {dp}")
     shot("18a_fill_data")
+    js("document.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); TX.ui.debug.fillSetValue('hd_ngay_ky', '01/12/2026'); return true;")
     if not s["next"] or n_rows < 10:
         fails.append(f"bước 2: nhập đủ trường bắt buộc thì Tiếp phải mở (dòng={n_rows}): {s}")
     js("await TX.ui.debug.fillNext(); return true;")
     for sid, patch in [("c1", {"field": "qd_so"}), ("c5", {"status": "accepted"}), ("c6", {"field": "ben_b_ten"}),
                        ("c7", {"field": "ben_b_dia_chi"}), ("c8", {"field": "ben_b_dien_thoai"}), ("c9", {"field": "ben_b_mst"})]:
         js(f"TX.ui.debug.fillSpot({json.dumps(sid)}, {json.dumps(patch)}); return true;")
-    shot("18b_fill_spots")
-    nsp = js("return {items: document.querySelectorAll('#pane-fill .fsi').length, marks: document.querySelectorAll('#pane-fill .docv .spot').length};")
+    shot("18b_fill_review_todo")
+    nsp = js("return {step: TX.ui.debug.fillStep(), items: document.querySelectorAll('#pane-fill .fsi').length,"
+             " red: document.querySelectorAll('#pane-fill .docv .spot-red').length, green: document.querySelectorAll('#pane-fill .docv .spot-green').length,"
+             " todo: !!document.querySelector('#pane-fill .fill-grp-todo')};")
+    ol = js("const T = TX.ui.debug.fillTab, S = T.session;"
+            "const built = TX.fill.build(S, T.fs, T.doc, {mode: 'direct', keep_highlight: false, strip_yellow: false});"
+            "const t = built.models[T.doc.parts[0].name].paragraphs[1].text, k = t.indexOf('HĐ-TEST');"
+            "const o = T._origLoc({para: '¶2', start: k, end: k + 7}, built); const p = TX.docx.findPara(T.doc, o.para).para.text;"
+            "let inside = null; try { T._origLoc({para: '¶2', start: 5, end: 7}, built); } catch (e) { inside = e.message; }"
+            "return {final: t, orig: p.slice(o.start, o.end), inside: !!inside};")
+    print("bôi chọn trên bản đã điền -> mẫu gốc:", ol)
+    if ol["orig"] != "HĐ-TEST" or not ol["inside"]:
+        fails.append(f"thêm chỗ điền từ bản đã điền: phải đổi đúng về vị trí gốc, chặn chọn trong giá trị đã điền: {ol}")
     js("TX.ui.debug.fillRejectPending(); return true;")
+    s1 = st()
+    js("TX.ui.debug.fillReviewAll(); return true;")
     s = st()
-    if not s["next"] or nsp["items"] < 10 or nsp["marks"] < 6:
-        fails.append(f"bước 3: danh sách + bản xem trước phải có chỗ điền, bỏ các chỗ còn chờ thì Tiếp mở: {nsp} {s}")
-    js("await TX.ui.debug.fillNext(); return true;")
+    print("bước Duyệt bản điền:", nsp, s1["next"], s["next"])
+    if nsp["step"]["id"] != "review" or nsp["step"]["state"] != "S2" or nsp["items"] < 10 or nsp["red"] < 1 or nsp["green"] < 4 or not nsp["todo"] \
+            or s1["next"] or not s["next"]:
+        fails.append(f"bước Duyệt bản điền: phải vào thẳng từ Dữ liệu, có mục Cần xử lý + bản đã điền tô xanh/đỏ; Tiếp chỉ mở khi hết chỗ chờ và đã đánh dấu Đúng: {nsp} {s1} {s}")
     rv = js("return {green: document.querySelectorAll('#pane-fill .docv .spot-green').length,"
-            " txt: document.querySelector('#pane-fill .docv [data-para=\"¶2\"]').textContent,"
-            " all: document.querySelector('#pane-fill .fill-toolbar .btn-primary').disabled};")
+            " txt: document.querySelector('#pane-fill .docv [data-para=\"¶2\"]').textContent};")
     shot("18c_fill_review")
     # T060: kiểm ngữ nghĩa bằng AI GIẢ ở đầu bước 4 (văn bản đã che; chỉ cảnh báo)
     try:
@@ -458,7 +558,7 @@ def check_fill_flow(js, shot, b64, wait) -> list:
                  " return new Response(JSON.stringify({id:'m', type:'message', role:'assistant', model:'claude-haiku-5-5', stop_reason:'end_turn',"
                  " content:[{type:'text', text: JSON.stringify({warnings: [{spot: 'c6', kind: 'role', msg: 'Tên Bên B trong phần Bên A?'}]})}],"
                  " usage:{input_tokens: 500, output_tokens: 30}}), {status: 200, headers: {'content-type':'application/json'}}); };"
-                 "window.__dlg = TX.ui.dom.dialog; TX.ui.dom.dialog = async () => true; TX.ui.bus.emit('ai-changed'); TX.ui.debug.fillGo(3);"
+                 "window.__dlg = TX.ui.dom.dialog; TX.ui.dom.dialog = async () => true; TX.ui.bus.emit('ai-changed'); TX.ui.debug.fillGo(2);"
                  "await TX.ui.debug.fillSemantic();"
                  "const S = TX.ui.debug.fillTab.session, sent = JSON.stringify(window.__semBody || '');"
                  "const vals = TX.fill.values(S, TX.ui.debug.fillTab.fs);"
@@ -492,14 +592,22 @@ def check_fill_flow(js, shot, b64, wait) -> list:
     if not any(i == "semantic" and l == "warn" and n == 1 for i, l, n in ck):
         fails.append(f"checklist phải có mục semantic (cảnh báo) sau khi kiểm ngữ nghĩa: {ck}")
     # T058/T059: xuất .docx -> nhớ mẫu; báo cáo mapping .xlsx
-    ex = js("TX.ui.debug.fillTab.session.force_export = true; await TX.ui.debug.fillExport(); const m = TX.fill.memory(); const S = TX.ui.debug.fillTab.session;"
+    ex = js("window.__memDef = TX.fill.settings().use_memory; await TX.fill.saveSettings({use_memory: true});"
+            "window.__logFiles = {}; window.__ld = TX.fill.logDir; TX.fill.logDir = () => ({name: 'LogThu',"
+            " async queryPermission() { return 'granted'; }, async requestPermission() { return 'granted'; },"
+            " async getFileHandle(n) { return {async createWritable() { let b = ''; return {async write(t) { b += t; }, async close() { window.__logFiles[n] = b; }}; }}; }});"
+            "TX.ui.debug.fillTab.session.force_export = true; await TX.ui.debug.fillExport(); TX.fill.logDir = window.__ld;"
+            "const lf = Object.entries(window.__logFiles); window.__logOk = lf.length === 1 && /_dienmau_.*\\.json$/.test(lf[0][0]) && JSON.parse(lf[0][1]).schema === 'toolexcel.fill-log/1';"
+            "const m = TX.fill.memory(); const S = TX.ui.debug.fillTab.session;"
             "const n = S.spots.filter(s => s.status === 'accepted').length;"
             "await TX.ui.debug.fillReport(); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(window.__savedData);"
             "const ws = wb.worksheets[0];"
-            "return {state: S.state, mem: m.length, memSpots: m[0] && m[0].spots.length, acc: n, report: window.__saved.name,"
+            "return {memDef: window.__memDef, log: window.__logOk, state: S.state, mem: m.length, memSpots: m[0] && m[0].spots.length, acc: n, report: window.__saved.name,"
             " sheets: wb.worksheets.length, head: ws.getRow(1).values.slice(1), rows: ws.rowCount - 1, spots: S.spots.length};", 60)
     print("xuất + nhớ mẫu + báo cáo:", {k: v for k, v in ex.items() if k != "head"})
-    if ex["state"] != "S6" or ex["mem"] != 1 or ex["memSpots"] != ex["acc"] or not ex["report"].endswith("_mapping.xlsx") \
+    if ex["memDef"] is not False:
+        fails.append(f"mẫu đã nhớ phải TẮT mặc định (môi trường phát triển): {ex['memDef']}")
+    if not ex["log"] or ex["state"] != "S6" or ex["mem"] != 1 or ex["memSpots"] != ex["acc"] or not ex["report"].endswith("_mapping.xlsx") \
             or ex["sheets"] != 1 or len(ex["head"]) != 7 or ex["rows"] != ex["spots"]:
         fails.append(f"xuất/nhớ mẫu/báo cáo sai: {ex}")
     # gặp lại đúng mẫu: bước 3 nạp sẵn chỗ từ bộ nhớ, không gọi AI
@@ -514,7 +622,7 @@ def check_fill_flow(js, shot, b64, wait) -> list:
     js("TX.ui.debug.fillConfirmValues(); await TX.ui.debug.fillNext(); await TX.ui.debug.fillRecall(); return true;")
     mem = js("const S = TX.ui.debug.fillTab.session; const m = S.spots.filter(s => s.origin === 'memory');"
              "return {n: m.length, green: m.filter(s => s.color === 'green').length, ai: S.ai_calls.length,"
-             " btn: [...document.querySelectorAll('#pane-fill .fill-toolbar button')].map(x => x.textContent).find(t => /mẫu đã nhớ/.test(t)) || null,"
+             " btn: m.length > 0 && m.every(s => s.status === 'accepted'),"
              " why: document.querySelectorAll('#pane-fill .fsi-why').length && [...document.querySelectorAll('#pane-fill .fsi-why')].some(x => /nhớ từ lần trước/.test(x.textContent))};")
     print("gặp lại mẫu (nhớ):", mem)
     shot("18d2_fill_memory")
@@ -533,7 +641,8 @@ def check_fill_flow(js, shot, b64, wait) -> list:
         js(f"await TX.ui.debug.fillLoadExcel('ds_thuoc.xlsx', __ab({json.dumps(b64(str(real / 'ds_thuoc.xlsx')))})); return true;", 60)
         js("TX.ui.debug.fillList('ds_thuoc', {filters: []}); return true;", 60)
         kcb = js("return TX.ui.debug.fillTab.session.lists[0].rows[0].values.ma_kcb;")
-        js(f"TX.ui.debug.fillSetValue('ma_kcb', {json.dumps(kcb)}); TX.ui.debug.fillList('ds_thuoc', {{filters: undefined}}); return true;", 60)
+        # không còn trường nhập tay ma_kcb: lọc theo Mã KCB thêm thẳng ở khung Excel
+        js(f"TX.ui.debug.fillList('ds_thuoc', {{filters: [{{col: 'ma_kcb', op: '=', value: {json.dumps(kcb)}}}]}}); return true;", 60)
         ls = js("return TX.ui.debug.fillLists();")
         print("Excel thật:", [{k: v for k, v in x.items() if k != "map"} for x in ls], "cột đoán:", sorted((ls[0]["map"] or {}).keys()))
         js("document.querySelector('#pane-fill .fill-list').scrollIntoView(); return true;")
@@ -546,7 +655,7 @@ def check_fill_flow(js, shot, b64, wait) -> list:
         if row:
             js(f"TX.ui.debug.fillSpot({json.dumps(row['id'])}, {{status: 'accepted'}}); TX.ui.debug.fillRejectPending(); return true;")
             shot("18f_fill_real_rows")
-            js("await TX.ui.debug.fillNext(); return true;")
+            js("document.querySelector('#pane-fill .fill-preview').scrollTop = 1e9; return true;")
             shot("18g_fill_real_review")
             js("TX.ui.debug.fillReviewAll(); await TX.ui.debug.fillNext(); return true;")
             for _ in range(80):
@@ -561,7 +670,14 @@ def check_fill_flow(js, shot, b64, wait) -> list:
             print("bảng T2 trong file xuất:", nrows, "dòng; danh sách:", ls[0]["n"])
             if not ck or any(i in ("untouched", "xml", "table") and l == "error" for i, l, _ in ck) or nrows != ls[0]["n"] + 3:
                 fails.append(f"mẫu thật: bảng Phụ lục điền sai (dòng={nrows}, cần {ls[0]['n'] + 3} ở chế độ Track): {ck}")
-    js("TX.ui.dom.confirm = window.__cf; TX.app.saveFile = window.__sf; await TX.fill.forget(null); return true;")
+    # nút "Phiên mới" (mọi bước): xoá phiên đang làm, về bước 1
+    rs = js("const vis = !document.querySelector('#pane-fill .fill-reset').hidden; await TX.ui.debug.fillNewSession();"
+            "const T = TX.ui.debug.fillTab; return {vis, state: T.session.state, step: T.step, tpl: !!T.session.template, doc: !!T.doc,"
+            " hidden: document.querySelector('#pane-fill .fill-reset').hidden};")
+    print("phiên mới:", rs)
+    if not rs["vis"] or rs["state"] != "S0" or rs["step"] != 0 or rs["tpl"] or rs["doc"] or not rs["hidden"]:
+        fails.append(f"nút Phiên mới phải hiện khi đang có phiên và đưa về bước 1 trống: {rs}")
+    js("TX.ui.dom.confirm = window.__cf; TX.app.saveFile = window.__sf; await TX.fill.forget(null); await TX.fill.saveSettings({use_memory: false}); return true;")
     return fails
 
 
@@ -847,10 +963,10 @@ def main() -> int:
         print("tìm master:", js("return TX.ui.debug.masterState().count;"))
         shot("13_master_search")
         # tìm theo mã sản phẩm (ô mới) — "chứa chuỗi"
-        mc = js("TX.ui.debug.setSearch('', '', '2120747'); const n = TX.ui.debug.masterState().rows;"
-                " const ok = [...document.querySelectorAll('.tab-master .vt-row')].every(r => r.textContent.includes('2120747'));"
+        mc = js("TX.ui.debug.setSearch('', '', '212212'); const n = TX.ui.debug.masterState().rows;"
+                " const ok = [...document.querySelectorAll('.tab-master .vt-row')].every(r => r.textContent.includes('212212'));"
                 " return {n, ok};")
-        print("tìm master theo mã '2120747':", mc)
+        print("tìm master theo mã '212212':", mc)
         if not mc["n"] or not mc["ok"]:
             ok = False
             print("  ✗ tìm theo mã sản phẩm không đúng")
@@ -885,11 +1001,11 @@ def main() -> int:
         fl = js("const r = document.getElementById('pane-fill');"
                 "const b = [...r.querySelectorAll('.fill-step')];"
                 "return {steps: b.map(x => x.textContent), locked: b.map(x => x.disabled),"
-                " next: r.querySelector('.fill-foot .btn-primary').disabled, st: TX.ui.debug.fillStep()};")
+                " next: r.querySelector('.fill-head-r .btn-primary').disabled, st: TX.ui.debug.fillStep()};")
         print("điền mẫu:", fl)
-        if len(fl["steps"]) != 5 or fl["locked"] != [False, True, True, True, True] or not fl["next"]:
+        if len(fl["steps"]) != 4 or fl["locked"] != [False, True, True, True] or not fl["next"] or any("Đề xuất" in x for x in fl["steps"]):
             ok = False
-            print("  ✗ tab Điền mẫu: cần 5 bước, chỉ bước 1 mở, nút Tiếp khoá")
+            print("  ✗ tab Điền mẫu: cần 4 bước (không còn Đề xuất điền), chỉ bước 1 mở, nút Tiếp khoá")
         fails_f = check_fill_tab(js, shot, b64)
         if fails_f:
             ok = False

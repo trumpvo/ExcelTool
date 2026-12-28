@@ -380,8 +380,140 @@
     return b;
   }
 
+  // ---- ô nhập theo kiểu: ngày dùng <input type="date"> nhưng đọc/ghi bằng chuỗi "dd/mm/yyyy" (định dạng lưu của tool)
+  const _isoOf = (s) => {
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s == null ? "" : s).trim());
+    return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : "";
+  };
+  const _dmyOf = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[3]}/${m[2]}/${m[1]}` : ""; };
+  // ---- lịch chọn ngày của tool (thay lịch của trình duyệt — không phóng to được bằng CSS; to hơn ~50%, 2026-12-14)
+  const DP_MONTHS = ["Tháng 1", "Tháng 2", "Tháng 3", "Tháng 4", "Tháng 5", "Tháng 6", "Tháng 7", "Tháng 8", "Tháng 9", "Tháng 10", "Tháng 11", "Tháng 12"];
+  const DP_DOW = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+  const _p2 = (n) => String(n).padStart(2, "0");
+  const _isoYmd = (y, m, d) => `${y}-${_p2(m + 1)}-${_p2(d)}`;
+  let _dp = null;
+  function _dpClose() {
+    if (!_dp) return;
+    const st = _dp; _dp = null;
+    clearInterval(st.timer);
+    window.removeEventListener("mousedown", st.onDown, true);
+    window.removeEventListener("keydown", st.onKey, true);
+    window.removeEventListener("scroll", st.onScroll, true);
+    window.removeEventListener("resize", _dpClose);
+    st.inp.removeEventListener("input", st.onInput);
+    st.pop.remove();
+  }
+  const _isoIn = (inp) => _isoOf(_normDmy(inp.value));
+  function _dpPick(inp, iso) {
+    inp.value = _dmyOf(iso);
+    _dpClose();
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    inp.dispatchEvent(new Event("change", { bubbles: true }));
+    try { inp.focus(); } catch (_e) { /* bỏ qua */ }
+  }
+  function _dpRender(st) {
+    const { inp, pop } = st;
+    clear(pop);
+    const dMin = inp.dataset.min || "", dMax = inp.dataset.max || "", curIso = _isoIn(inp);
+    const yMin = Number((dMin || "1900").slice(0, 4)), yMax = Number((dMax || "2100").slice(0, 4));
+    const go = (dm) => { const t = new Date(st.y, st.m + dm, 1); st.y = t.getFullYear(); st.m = t.getMonth(); _dpRender(st); };
+    const nav = (txt, dm, title) => el("button", { class: "dp-nav", type: "button", text: txt, title, on: { click: () => go(dm) } });
+    const selM = el("select", { class: "dp-sel", attrs: { "aria-label": "Tháng" }, on: { change: () => { st.m = Number(selM.value); _dpRender(st); } } });
+    DP_MONTHS.forEach((t, i) => selM.appendChild(el("option", { value: String(i), text: t })));
+    selM.value = String(st.m);
+    const selY = el("select", { class: "dp-sel", attrs: { "aria-label": "Năm" }, on: { change: () => { st.y = Number(selY.value); _dpRender(st); } } });
+    for (let y = yMin; y <= yMax; y++) selY.appendChild(el("option", { value: String(y), text: String(y) }));
+    selY.value = String(st.y);
+    pop.appendChild(el("div", { class: "dp-head" }, nav("‹", -1, "Tháng trước"), selM, selY, nav("›", 1, "Tháng sau")));
+    const grid = el("div", { class: "dp-grid" });
+    for (const d of DP_DOW) grid.appendChild(el("div", { class: "dp-dow", text: d }));
+    const first = new Date(st.y, st.m, 1), shift = (first.getDay() + 6) % 7;     // tuần bắt đầu thứ 2
+    const now = new Date(), todayIso = _isoYmd(now.getFullYear(), now.getMonth(), now.getDate());
+    for (let i = 0; i < 42; i++) {
+      const t = new Date(st.y, st.m, 1 - shift + i), iso = _isoYmd(t.getFullYear(), t.getMonth(), t.getDate());
+      const cls = "dp-day" + (t.getMonth() !== st.m ? " out" : "") + (iso === todayIso ? " today" : "") + (iso === curIso ? " sel" : "");
+      const off = (dMin && iso < dMin) || (dMax && iso > dMax);
+      grid.appendChild(el("button", { class: cls, type: "button", text: String(t.getDate()), props: { disabled: !!off },
+        attrs: { "data-iso": iso }, on: { click: () => _dpPick(inp, iso) } }));
+    }
+    pop.appendChild(grid);
+    pop.appendChild(el("div", { class: "dp-foot" },
+      el("button", { class: "dp-link", type: "button", text: "Xóa", on: { click: () => _dpPick(inp, "") } }),
+      el("button", { class: "dp-link", type: "button", text: "Hôm nay", on: { click: () => _dpPick(inp, todayIso) } })));
+  }
+  function _dpPlace(st) {
+    const r = st.inp.getBoundingClientRect(), w = st.pop.offsetWidth, h = st.pop.offsetHeight;
+    const vh = window.innerHeight;
+    let top = r.bottom + 4;                                                  // dưới ô; không đủ chỗ -> trên ô; vẫn không đủ -> sát đáy màn hình
+    if (top + h > vh - 8) top = r.top - h - 4 >= 8 ? r.top - h - 4 : vh - h - 8;
+    st.pop.style.top = Math.max(8, top) + "px";
+    st.pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+  }
+  function _dpOpen(inp) {
+    if (inp.disabled || inp.readOnly) return;
+    if (_dp && _dp.inp === inp) return;
+    _dpClose();
+    const cur = /^(\d{4})-(\d{2})-\d{2}$/.exec(_isoIn(inp)), now = new Date();
+    const st = { inp, y: cur ? Number(cur[1]) : now.getFullYear(), m: cur ? Number(cur[2]) - 1 : now.getMonth(),
+      pop: el("div", { class: "dp-pop", attrs: { role: "dialog", "aria-label": "Chọn ngày" } }) };
+    st.pop.addEventListener("mousedown", (e) => { if (e.target.tagName !== "SELECT") e.preventDefault(); });   // giữ con trỏ ở ô ngày
+    st.onDown = (e) => { if (!st.pop.contains(e.target) && e.target !== inp) _dpClose(); };
+    st.onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); _dpClose(); } };   // không đóng hộp thoại bên dưới
+    st.onScroll = (e) => { if (!st.pop.contains(e.target)) _dpClose(); };
+    st.onInput = () => { const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(_isoIn(inp)); if (m) { st.y = Number(m[1]); st.m = Number(m[2]) - 1; } _dpRender(st); };
+    st.timer = setInterval(() => { if (!inp.isConnected || inp.disabled || inp.readOnly) _dpClose(); }, 300);
+    window.addEventListener("mousedown", st.onDown, true);
+    window.addEventListener("keydown", st.onKey, true);
+    window.addEventListener("scroll", st.onScroll, true);
+    window.addEventListener("resize", _dpClose);
+    inp.addEventListener("input", st.onInput);
+    _dp = st;
+    _dpRender(st);
+    document.body.appendChild(st.pop);
+    _dpPlace(st);
+  }
+
+  /** "5/12/2026", "05.12.2026", "05122026" -> "05/12/2026"; không nhận ra -> trả nguyên (đã trim). */
+  function _normDmy(s) {
+    const t = String(s == null ? "" : s).trim();
+    let m = /^(\d{1,2})[/.\-\s](\d{1,2})[/.\-\s](\d{4})$/.exec(t) || /^(\d{2})(\d{2})(\d{4})$/.exec(t);
+    if (!m) return t;
+    const d = Number(m[1]), mo = Number(m[2]), y = Number(m[3]), dt = new Date(y, mo - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return t;   // 31/02 … -> để nguyên cho bước kiểm báo lỗi
+    return `${_p2(d)}/${_p2(mo)}/${y}`;
+  }
+  /** valueInput(type, value "dd/mm/yyyy"|chuỗi, attrs) -> <input>; type "date" -> ô chữ dd/mm/yyyy + lịch của tool.
+   *  Không dùng <input type="date">: Safari/Firefox tự mở lịch nhỏ của trình duyệt khi bấm vào ô (trùng với lịch của tool). */
+  function valueInput(type, value, attrs = {}) {
+    if (type === "date") {
+      const inp = el("input", Object.assign({ placeholder: "dd/mm/yyyy" }, attrs, { type: "text",
+        attrs: Object.assign({ inputmode: "numeric", maxlength: "10", autocomplete: "off", "data-min": "1900-01-01", "data-max": "2100-12-31" }, attrs.attrs || {}) }));
+      inp.value = _normDmy(value);
+      inp.classList.add("dp-input");
+      inp.addEventListener("click", () => _dpOpen(inp));
+      inp.addEventListener("keydown", (e) => {
+        if ((e.altKey && e.key === "ArrowDown") || e.key === "F4") { e.preventDefault(); _dpOpen(inp); }
+        else if (e.key === "Tab" || e.key === "Enter") _dpClose();
+      });
+      inp.addEventListener("input", (e) => {                         // gõ 8 số -> tự thêm "/" (05 -> 05/, 05/12 -> 05/12/)
+        if (!e.inputType || !e.inputType.startsWith("insert")) return;
+        if (/\/\/$/.test(inp.value)) inp.value = inp.value.slice(0, -1);   // tự thêm rồi user gõ thêm "/"
+        else if (/^\d{2}$/.test(inp.value) || /^\d{2}\/\d{2}$/.test(inp.value)) inp.value += "/";
+      });
+      inp.addEventListener("change", () => { inp.value = _normDmy(inp.value); });   // chạy trước handler của nơi gọi
+      return inp;
+    }
+    return el("input", Object.assign({ type: "text" }, attrs, { value: value == null ? "" : String(value) }));
+  }
+  /** Giá trị của ô (ngày -> "dd/mm/yyyy", rỗng nếu chưa chọn). */
+  function inputValue(inp) { return inp.classList.contains("dp-input") ? _normDmy(inp.value) : inp.type === "date" ? _dmyOf(inp.value) : inp.value; }
+  function setInputValue(inp, v) {
+    if (inp.classList.contains("dp-input")) inp.value = _normDmy(v);
+    else if (inp.type === "date") inp.value = _isoOf(v); else inp.value = v == null ? "" : String(v);
+  }
+
   UI.dom = {
-    icon, iconButton,
+    icon, iconButton, valueInput, inputValue, setInputValue,
     el, clear, button, select, setOptions, dialog, info, warn, error, confirm, busy, toast,
     pickFile, downloadBlob, errText, guard, sleep0, LETTERS, pyRepr, fmtTime,
   };

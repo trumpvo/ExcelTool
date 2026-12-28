@@ -63,14 +63,15 @@
     return { model: r.modelVersion || model };
   }
 
-  function error(e) {
+  function error(e, model) {
     const st = e && e.status, msg = String((e && e.message) || "");
     if (e instanceof TypeError || /failed to fetch|network|load failed/i.test(msg) && !st)
       return { code: "network", message_vi: "Không kết nối được generativelanguage.googleapis.com (mạng tắt hoặc bị chặn)." };
     if (st === 401 || st === 403 || (st === 400 && /api key/i.test(msg))) return { code: "auth" };
     if (st === 429) return /quota|billing/i.test(msg) && !/rate/i.test(msg) ? { code: "quota" } : { code: "rate" };
     if (st >= 500 && st < 600) return { code: "overloaded" };
-    if (st === 404) return { code: "other", message_vi: "Không có model này (chọn lại ở Cấu hình › AI)." };
+    if (st === 404) return { code: "other", message_vi: `Google không có model "${model || "?"}" cho key này. ` +
+      `Vào Cấu hình › AI, bấm "Tải danh sách model", chọn một model trong danh sách, Kiểm kết nối. (${msg.slice(0, 160)})` };
     if (st === 400) return { code: "other", message_vi: `Yêu cầu bị từ chối (400): ${msg.slice(0, 200)}` };
     return { code: "other" };
   }

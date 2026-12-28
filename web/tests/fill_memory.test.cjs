@@ -21,8 +21,22 @@ function session(doc) {
   return s;
 }
 
+test("nhớ mẫu: mặc định TẮT (môi trường phát triển) — không nhớ, không nạp lại", async () => {
+  await TX.store.open({ prefer: "memory" });
+  await F.forget(null);
+  assert.strictEqual(F.settings().use_memory, false);
+  const doc = await open();
+  const s = session(doc);
+  const inl = s.spots.find((x) => x.kind !== "row" && x.status === "pending");
+  F.setSpot(s, FSM, inl.id, { field: "so_hd" });
+  assert.strictEqual(await F.remember(s, FSM, doc), null);
+  assert.deepStrictEqual(F.memory(), []);
+  assert.deepStrictEqual(await F.recall(session(doc), FSM, doc), { hit: false, off: true });
+});
+
 test("nhớ mẫu: lưu chỗ đã nhận sau khi xuất; lần sau nạp đúng chỗ, origin memory, không gọi AI", async () => {
   await TX.store.open({ prefer: "memory" });
+  await F.saveSettings({ use_memory: true });
   await F.forget(null);
   let calls = 0;
   TX.ai._fetch = async () => { calls++; throw new Error("không được gọi mạng"); };
@@ -40,6 +54,11 @@ test("nhớ mẫu: lưu chỗ đã nhận sau khi xuất; lần sau nạp đúng
 
   const doc2 = await open();
   assert.strictEqual(await F.fingerprint(doc2), s.template.fingerprint, "vân tay ổn định");
+  const other = await TX.docx.open(fs.readFileSync(path.join(__dirname, "fixtures/docx/gate.docx")), "placeholders.docx");
+  assert.notStrictEqual(await F.fingerprint(other), s.template.fingerprint, "mẫu khác -> vân tay khác (dù trùng tên file)");
+  const bad = { fingerprint: "b28c94b2195c8ed259f0b415aaee3f39b0b2920a4537611499fa044956917a21", name: "cu.docx", fieldset_id: "mem", fieldset_hash: "h", spots: [], rows: [] };
+  await TX.store.set("fill.memory", { schema: 1, items: [...F.memory(), bad] });
+  assert.ok(!F.memory().some((x) => x.name === "cu.docx"), "bỏ mục nhớ có vân tay lỗi");
   const s2 = session(doc2);
   const r = await F.recall(s2, FSM, doc2);
   assert.strictEqual(r.hit, true);

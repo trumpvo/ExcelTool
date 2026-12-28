@@ -130,6 +130,13 @@
         const dl = el("datalist", { id: `ai-models-${id}` });
         const model = el("input", { type: "text", value: s.models[id] || ad.defaultModel || "", list: `ai-models-${id}`, placeholder: "tên model (gõ hoặc tải danh sách)" });
         models[id] = model;
+        // đổi model là lưu ngay (trước đây phải bấm "Lưu cấu hình AI" — dễ quên, đọc ảnh vẫn dùng model cũ)
+        model.addEventListener("change", () => D.guard(null, "Không lưu được model", async () => {
+          const v = model.value.trim();
+          if (v === (A.settings().models[id] || "")) return;
+          await A.saveSettings({ models: Object.assign({}, A.settings().models, { [id]: v }) });
+          D.toast(`Đã lưu model ${ad.label}: ${v || "(trống)"}`); changed();
+        }));
         const load = D.button("Tải danh sách model", () => D.guard(load, "Không tải được danh sách", async () => {
           const list = await A.listModels(id);
           D.clear(dl);
@@ -193,11 +200,11 @@
       const byName = new Map();
       for (const fs of TX.fill.fieldsets()) for (const f of fs.fields || []) if (f.source === "saved" && !byName.has(f.name)) byName.set(f.name, f);
       const saved = TX.fill.savedValues();
-      box.append(el("div", { class: "subtitle", text: "Thông tin nhà thầu (Bên B)" }));
+      box.append(el("div", { class: "subtitle", text: "Thông tin nhà thầu (Bên B) và giấy ủy quyền" }));
       const form = el("div", { class: "fill-saved" });
       const inputs = new Map();
       for (const f of byName.values()) {
-        const inp = el("input", { type: "text", value: saved[f.name] || "", placeholder: f.required ? "bắt buộc" : "không bắt buộc" });
+        const inp = D.valueInput(f.type, saved[f.name] || "", { placeholder: f.required ? "bắt buộc" : "không bắt buộc" });
         const msg = el("div", { class: "fv-err" });
         inputs.set(f.name, { inp, msg, f });
         form.append(el("label", { class: "fill-saved-lbl", text: f.label }), el("div", null, inp, msg));
@@ -207,7 +214,7 @@
         let bad = 0;
         for (const [name, x] of inputs) {
           x.msg.textContent = "";
-          const v = x.inp.value.trim();
+          const v = D.inputValue(x.inp).trim();
           if (!v) continue;
           const errs = TX.fill_fields.validate(Object.assign({}, x.f, { required: false }), v).filter((e) => e.level === "error");
           if (errs.length) { x.msg.textContent = errs[0].msg; bad++; continue; }
@@ -218,7 +225,7 @@
         D.toast("Đã lưu thông tin Bên B.");
       }), "primary");
       box.append(form, el("div", { class: "row" }, save,
-        el("span", { class: "muted small", text: "Giá trị này được đổ sẵn ở bước 2 (vẫn cần bấm xác nhận mỗi lần)." })));
+        el("span", { class: "muted small", text: "Giá trị này tự điền ở bước 2, không cần xác nhận và không sửa ở đó — muốn đổi thì sửa tại đây." })));
 
       // --- bộ trường
       box.append(el("div", { class: "subtitle", text: "Bộ trường" }));
@@ -251,11 +258,48 @@
       }), "soft");
       box.append(rows, el("div", { class: "row" }, imp));
 
+      // --- thư mục lưu log: chọn 1 lần, log ghi thẳng vào đây khi xuất (không hỏi nơi lưu)
+      box.append(el("div", { class: "subtitle", text: "Thư mục lưu log" }));
+      const dir = TX.fill.logDir();
+      const canPick = typeof window.showDirectoryPicker === "function";
+      const pick = D.iconButton("folder", dir ? "Đổi thư mục…" : "Chọn thư mục…", () => D.guard(pick, "Không chọn được thư mục", async () => {
+        let h;
+        try { h = await window.showDirectoryPicker({ id: "toolexcel-fill-log", mode: "readwrite" }); }
+        catch (e) { if (e && e.name === "AbortError") return; throw e; }
+        await TX.fill.setLogDir(h);
+        if (!TX.fill.logDir()) throw new Error("Trình duyệt không cho nhớ thư mục (nơi lưu dữ liệu không phải IndexedDB) — log sẽ tải về Tải xuống.");
+        D.toast(`Log sẽ lưu vào thư mục ${h.name}.`);
+        this._fillFill();
+      }), "soft");
+      pick.disabled = !canPick;
+      const unset = dir ? D.button("Bỏ", () => D.guard(unset, "Không bỏ được", async () => { await TX.fill.setLogDir(null); this._fillFill(); }), "soft") : null;
+      box.append(el("div", { class: "row fill-logdir" },
+        el("span", { class: "grow fill-pdf-name" }, D.icon("folder"), " ", dir ? dir.name : "Chưa chọn"), pick, unset),
+        el("div", { class: "muted small", text: !canPick ? "Trình duyệt này không chọn được thư mục — log tải về thư mục Tải xuống." :
+          "Mỗi lần xuất .docx, log .json tự ghi vào thư mục này, không hỏi. Lần đầu mỗi phiên trình duyệt có thể hỏi cho phép ghi " +
+          "(chọn \"Cho phép mỗi lần truy cập\" để không hỏi lại). Chưa chọn thư mục thì log tải về Tải xuống." }));
+
       // --- mẫu đã nhớ (§6.7)
       const mem = TX.fill.memory();
       box.append(el("div", { class: "subtitle", text: `Mẫu đã nhớ (${mem.length}/${TX.fill.MEMORY_MAX})` }),
         el("div", { class: "muted small", text: "Lưu sau mỗi lần xuất .docx: vị trí chỗ điền + tên trường (không lưu giá trị). " +
-          "Gặp lại đúng mẫu đó với bộ trường chưa đổi thì nạp sẵn ở bước 3, không gọi AI. Quá 200 mẫu thì bỏ mẫu lâu không dùng nhất." }));
+          "Gặp lại đúng mẫu đó với bộ trường chưa đổi thì tự điền lại ở bước Duyệt bản điền, không gọi AI. Quá 200 mẫu thì bỏ mẫu lâu không dùng nhất." }));
+      const useMem = el("input", { type: "checkbox" });
+      useMem.checked = !!TX.fill.settings().use_memory;
+      useMem.addEventListener("change", () => D.guard(null, "Không lưu được", async () => {
+        await TX.fill.saveSettings({ use_memory: useMem.checked });
+        D.toast(useMem.checked ? "Đã bật dùng mẫu đã nhớ." : "Đã tắt mẫu đã nhớ — mỗi lần chạy như mẫu mới.");
+      }));
+      box.append(el("label", { class: "row fill-mem-toggle" }, useMem,
+        el("span", null, el("b", { text: "Dùng mẫu đã nhớ" }), el("span", { class: "muted small", text: " — tắt: không nạp lại cách điền cũ và không ghi nhớ khi xuất (mỗi lần chạy như mẫu mới)." }))));
+      const useRes = el("input", { type: "checkbox" });
+      useRes.checked = !!TX.fill.settings().restore_session;
+      useRes.addEventListener("change", () => D.guard(null, "Không lưu được", async () => {
+        await TX.fill.saveSettings({ restore_session: useRes.checked });
+        D.toast(useRes.checked ? "Mở lại tool sẽ khôi phục phiên đang làm." : "Mở lại tool sẽ bắt đầu phiên mới.");
+      }));
+      box.append(el("label", { class: "row fill-mem-toggle" }, useRes,
+        el("span", null, el("b", { text: "Mở lại phiên đang làm" }), el("span", { class: "muted small", text: " — tắt: mỗi lần mở / tải lại tool là phiên mới, không tự chạy bước nào." }))));
       const mrows = el("div", { class: "fill-fs-list fill-mem-list" });
       const day = (x) => (x ? new Date(x).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }) : "");
       const fsName = (id) => (TX.fill.fieldset(id) || { name: id }).name;

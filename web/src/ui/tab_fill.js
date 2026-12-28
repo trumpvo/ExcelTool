@@ -10,12 +10,14 @@
   const { el } = D;
 
   const STEPS = [
-    { id: "load", label: "Nạp file", hint: "Chọn file Word mẫu (.docx), các file PDF nguồn và file Excel danh sách (nếu có)." },
+    { id: "load", label: "Nạp file", hint: "Chọn file Word mẫu (.docx) và các file PDF nguồn. File Excel danh sách (nếu có) chọn ở bước 2." },
     { id: "data", label: "Dữ liệu", hint: "Duyệt giá trị đọc từ PDF, nhập các trường còn thiếu, duyệt danh sách từ Excel." },
-    { id: "spots", label: "Đề xuất điền", hint: "Duyệt từng chỗ cần điền trong Word: trường nào, giá trị nào." },
-    { id: "review", label: "Duyệt bản điền", hint: "Xem bản đã điền (chỗ điền được tô sáng), đánh dấu từng chỗ là đúng." },
+    { id: "review", label: "Duyệt bản điền", hint: "Code đã điền theo chỗ AI / mẫu đã nhớ đánh dấu. Xem bản đã điền, đánh dấu Đúng từng chỗ; xử lý các chỗ đỏ (chọn trường hoặc Bỏ)." },
     { id: "export", label: "Kiểm & xuất", hint: "Chạy checklist, chọn chế độ ghi, xuất .docx + log." },
   ];
+  // bước giao diện <-> trạng thái phiên (TX.fill.STATES). "Duyệt bản điền" gộp S2 (chốt chỗ điền) + S3 (duyệt) — chốt 2026-12-14
+  const STEP_OF = { S0: 0, S1: 1, S2: 2, S3: 2, S4: 3, S5: 3, S6: 3 };
+  const STEP_BASE = ["S0", "S1", "S2", "S4"];
   const LEVEL = {
     ok: { icon: "check", text: "Đạt", cls: "lv-ok" },
     warn: { icon: "info", text: "Cảnh báo", cls: "lv-warn" },
@@ -38,7 +40,7 @@
   const ACCEPT_WORD = ".doc,.docx,.docm,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  const SRC_GROUPS = [["pdf", "Từ PDF"], ["saved", "Cố định (Cấu hình › Điền mẫu)"], ["user", "Nhập tay"], ["derived", "Tự tính"],
+  const SRC_GROUPS = [["pdf", "Từ PDF"], ["saved", "Cố định (Cấu hình › Điền mẫu)"], ["user", "Nhập tay"],
     ["excel", "Danh sách (Excel)"]];
   const PART_VI = { full: "đầy đủ", d: "ngày", m: "tháng", y: "năm", text: "ngày … tháng … năm …", num: "số", words: "bằng chữ",
     upper: "CHỮ HOA" };
@@ -171,6 +173,7 @@
       this.step = 0;
       this.fs = TX.fill.fieldsets()[0] || null;
       this.session = TX.fill.newSession(this.fs && this.fs.id);
+      this.readsOpen = null;
       this.doc = null;            // TX.docx.open(...)
       this.docSrc = null;         // { name, sha256 } của .doc gốc (nếu mẫu ban đầu là .doc)
       this.docText = null;        // TX.cfb_doc.doc_text(...)
@@ -204,18 +207,26 @@
       this.btnNext = D.button("Tiếp", () => this.next(), "primary");
       this.btnRedo = D.button("Làm lại bước này", () => this._redo(), "danger");
       this.lbGate = el("span", { class: "muted fill-gate" });
+      this.btnReset = D.iconButton("refresh", "Phiên mới", () => this._newSession(), "soft fill-reset");
+      this.btnReset.title = "Bỏ phiên đang làm, bắt đầu lại từ bước 1";
       r.append(
         el("div", { class: "card fill-top" }, this.stepBar),
-        el("div", { class: "card fill-main" }, this.title, this.hint, this.body,
-          el("div", { class: "fill-foot" }, this.btnBack, this.btnRedo, el("span", { class: "grow" }), this.lbGate, this.btnNext)));
+        el("div", { class: "card fill-main" },
+          // đầu khung: tiêu đề + gợi ý (2/3) | trạng thái bước + Tiếp (1/3)
+          el("div", { class: "fill-head" }, el("div", { class: "fill-head-l" }, this.title, this.hint),
+            el("div", { class: "fill-head-r" }, this.lbGate, this.btnNext)),
+          this.body,
+          el("div", { class: "fill-foot" }, this.btnBack, this.btnRedo, this.btnReset)));
     }
 
-    _stateIdx() { return TX.fill.STATES.indexOf(this.session.state); }
+    /** Bước giao diện ứng với trạng thái phiên hiện tại. */
+    _stateIdx() { return STEP_OF[this.session.state] != null ? STEP_OF[this.session.state] : 0; }
 
     _gate() {
       const si = this._stateIdx();
       if (this.step < si) return { ok: true };
       if (this.step > si) return { ok: false, why: "Chưa xong bước trước." };
+      if (STEPS[this.step].id === "review") return TX.fill.reviewGate(this.session, this.fs);
       return TX.fill.can_advance(this.session, this.fs);
     }
 
@@ -238,7 +249,7 @@
         this._render();
         return;
       }
-      const to = TX.fill.STATES[this.step];
+      const to = STEP_BASE[this.step];
       const loss = TX.fill.back_loss(this.session, to);
       const ok = await D.confirm("Làm lại bước này?", `Quay về bước ${this.step + 1}` + (loss.length ? ` sẽ xoá: ${loss.join(", ")}.` : "."));
       if (!ok) return;
@@ -253,19 +264,28 @@
     _enter() {
       const s = this.session;
       if (s.state === "S1") TX.fill.prefill(s, this.fs);
-      if (s.state === "S2" && this.scan && TX.fill.startSpots(s, this.scan, this.fs, this.doc)) this._recalling = this._recall();
+      if (s.state === "S2" && this.scan && TX.fill.startSpots(s, this.scan, this.fs, this.doc)) this._recalling = this._autoSpots();
     }
 
-    /** Lần đầu vào bước 3: mẫu đã nhớ (cùng vân tay + bộ trường) -> nạp chỗ điền, không gọi AI (§6.7). */
+    /** Vào bước Duyệt bản điền lần đầu: mẫu đã nhớ -> điền theo lần trước; không thì mở xem trước gửi AI (nếu AI bật). */
+    async _autoSpots() {
+      const r = await this._recall();
+      if (r && r.hit) return;
+      if (this._aiReady().ok && STEPS[this.step] && STEPS[this.step].id === "review") await this._locateDialog();
+    }
+
+    /** Mẫu đã nhớ (cùng vân tay + bộ trường) -> nạp chỗ điền, tự nhận chỗ chắc, không gọi AI (§6.7). */
     async _recall() {
       try {
         const r = await TX.fill.recall(this.session, this.fs, this.doc);
         if (r.hit) {
-          D.toast(`Mẫu đã gặp (${r.name}): nạp ${r.added} chỗ điền từ lần trước — ${r.green} xanh. Vẫn cần duyệt.`);
+          const n = TX.fill.autoAccept(this.session, this.fs);
+          D.toast(`Mẫu đã gặp (${r.name}): đã điền ${n}/${r.added} chỗ theo lần trước — duyệt bản điền.`);
           await this._save();
           this._render();
         } else if (r.stale) D.toast("Mẫu đã gặp nhưng bộ trường đã đổi — không dùng lại cách điền cũ.");
-      } catch (e) { console.warn("Không nạp được mẫu đã nhớ", e); }
+        return r;
+      } catch (e) { console.warn("Không nạp được mẫu đã nhớ", e); return null; }
     }
 
     _render() {
@@ -286,11 +306,10 @@
       }
       this._lastStep = this.step;
       D.clear(this.body);
-      this.body.classList.toggle("split", s.id === "spots" || s.id === "review");
+      this.body.classList.toggle("split", s.id === "review");
       if (s.id === "load") this._renderLoad();
       else if (!this.doc) this.body.appendChild(el("div", { class: "fill-empty muted", text: "Chọn lại file Word mẫu ở bước 1 để tiếp tục." }));
       else if (s.id === "data") this._renderData();
-      else if (s.id === "spots") this._renderSpots();
       else if (s.id === "review") this._renderReview();
       else if (s.id === "export") this._renderExport();
       this.body.scrollTop = keep.body || 0;
@@ -300,6 +319,8 @@
       this.btnNext.disabled = !g.ok || this.step === STEPS.length - 1;
       this.btnNext.hidden = this.step === STEPS.length - 1;
       this.btnRedo.hidden = !this._ro();
+      const S0 = this.session;
+      this.btnReset.hidden = !(S0.template || S0.pdfs.length || Object.keys(S0.values).length || S0.spots.length);
       this.lbGate.textContent = this._ro() ? "Bước đã xong — chỉ xem." : g.ok ? "" : g.why;
       UI.bus.emit("fill-changed");
     }
@@ -313,7 +334,8 @@
     async next() {
       if (!this._gate().ok || this.step >= STEPS.length - 1) return;
       if (this.step === this._stateIdx()) {
-        TX.fill.advance(this.session, this.fs);
+        if (STEPS[this.step].id === "review") TX.fill.finishReview(this.session, this.fs);
+        else TX.fill.advance(this.session, this.fs);
         this._enter();
         await this._save();
       }
@@ -327,6 +349,7 @@
     }
 
     async _restore() {
+      if (!TX.fill.settings().restore_session) { await TX.fill.clearSession(); return; }   // mỗi lần mở như mới
       const r = TX.fill.loadSession();
       if (!r || !r.session.template) return;
       if (!r.blobs.word) { this.prev = r.session; this._render(); return; }
@@ -514,7 +537,10 @@
       }
       if (this.gateRes && this.doc) {
         const tbl = el("table", { class: "fill-gate-tbl" });
+        // "Đạt" của đọc được / do Word lưu / font: không cần hiện (chỉ hiện khi có vấn đề)
+        const QUIET = new Set(["readable", "word_app", "fonts"]);
         for (const it of this.gateRes.items) {
+          if (it.level === "ok" && QUIET.has(it.id)) continue;
           const lv = LEVEL[it.level] || LEVEL.info;
           const msg = el("td", null, it.msg);
           const det = it.detail || {};
@@ -525,14 +551,14 @@
           }
           tbl.append(el("tr", { class: lv.cls }, el("td", { class: "lv" }, D.icon(lv.icon), lv.text), msg));
         }
-        card.append(tbl);
+        if (tbl.rows.length) card.append(tbl);
         if (t && t.confirmed) {
           card.append(el("div", { class: "fill-ok" }, D.icon("check"), "Đã xác nhận dùng file này."));
         } else {
           const b = D.button("Xác nhận dùng file này", () => this._confirmWord(), "primary");
           b.disabled = !this.gateRes.ok;
           card.append(el("div", { class: "fill-confirm" }, b,
-            el("span", { class: "muted", text: this.gateRes.ok ? "Kiểm bảng trên rồi xác nhận." : "Có lỗi — chọn lại file đúng." })));
+            el("span", { class: "muted", text: !this.gateRes.ok ? "Có lỗi — chọn lại file đúng." : tbl.rows.length ? "Kiểm bảng trên rồi xác nhận." : "File đọc tốt — xác nhận để dùng." })));
         }
       }
       return card;
@@ -556,50 +582,9 @@
       return card;
     }
 
-    _renderSideCard() {
-      const sets = TX.fill.fieldsets();
-      const sel = D.select(sets.map((f) => [f.id, f.name]), this.fs ? this.fs.id : "");
-      sel.disabled = this._stateIdx() > 0;
-      sel.addEventListener("change", () => { this.fs = TX.fill.fieldset(sel.value); this.session.fieldset_id = sel.value; this._render(); });
-      const card = el("div", { class: "card fill-card fill-side" },
-        el("div", { class: "card-head" }, D.icon("database", "head-ico"), el("span", { text: "Bộ trường" })), sel);
-      if (this.doc) {
-        card.append(el("div", { class: "card-head fill-sub" }, D.icon("clock", "head-ico"), el("span", { text: "Mở lại từ file log" })),
-          el("div", { class: "row" }, el("span", { class: "grow muted fill-empty-sm", text: "Log .json đã xuất cùng file Word này" }),
-            D.iconButton("folder", "Chọn log…", () => this._pickLog(), "soft")));
-      }
-      if (this.fs && this.fs.fields.some((f) => f.type === "list")) {
-        card.append(el("div", { class: "card-head fill-sub" }, D.icon("excel", "head-ico"), el("span", { text: "Danh sách Excel" })),
-          el("div", { class: "row" }, el("span", { class: "grow fill-pdf-name", text: this.excel ? this.excel.name : "Chưa chọn (dùng ở bước 2)" }),
-            D.iconButton("folder", "Chọn…", () => this._pickExcel(), "soft")));
-      }
-      return card;
-    }
-
-    async _pickLog() {
-      const f = await D.pickFile(".json,application/json");
-      if (!f) return;
-      await D.guard(null, "Không mở được log", async () => {
-        let log;
-        try { log = JSON.parse(await f.text()); } catch (e) { throw new Error("File log không phải JSON hợp lệ."); }
-        await this._loadLog(log);
-      });
-    }
-
-    async _loadLog(log) {
-      const r = TX.fill.loadLog(log, this.doc);
-      if (this._stateIdx() > 0 && !(await D.confirm("Mở lại từ log?", "Phiên đang làm sẽ được thay bằng phiên trong log."))) return;
-      this.session = r.session;
-      this.fs = r.fieldset;
-      this.lastCheck = null;
-      this.step = Math.min(this._stateIdx(), STEPS.length - 1);
-      await this._save();
-      this._render();
-      D.toast(`Đã mở lại phiên từ log (bước ${this.step + 1}).`);
-    }
-
     _renderLoad() {
-      this.body.append(el("div", { class: "fill-cards" }, this._renderWordCard(), this._renderPdfCard(), this._renderSideCard()));
+      // file Excel danh sách chọn ở bước 2
+      this.body.append(el("div", { class: "fill-cards two" }, this._renderWordCard(), this._renderPdfCard()));
       if (!this.doc) return;
       const m = this.doc.parts[0].model;
       const hf = this.doc.parts.length - 1;
@@ -612,7 +597,7 @@
         this.scan.rows.length ? chip(`${this.scan.rows.length} dòng mẫu bảng lặp`, "chip-red") : null,
         sp.some((s) => s.flags.includes("in_textbox")) ? chip("có chỗ trong text box (chưa hỗ trợ điền)", "chip-warn") : null,
         el("span", { class: "grow" }),
-        el("span", { class: "muted fill-legend" }, el("span", { class: "spot spot-red", text: "đỏ" }), " = code tự quét thấy, chờ gán trường ở bước 3")),
+        el("span", { class: "muted fill-legend" }, el("span", { class: "spot spot-red", text: "đỏ" }), " = code tự quét thấy, xử lý ở bước Duyệt bản điền")),
       el("div", { class: "fill-preview" }, renderDoc(this.doc, sp)));
     }
 
@@ -684,9 +669,17 @@
       const S = this.session, ai = this._aiReady();
       const recs = S.pdfs.filter((r) => r.profile);
       if (!recs.length) return null;
-      const card = el("div", { class: "card fill-card fill-reads" },
-        el("div", { class: "card-head" }, D.icon("pdf", "head-ico"), el("span", { text: "Ảnh trang 1 gửi AI" }), el("span", { class: "grow" }),
-          ai.ok ? _chip(`AI: ${TX.ai.adapters[TX.ai.settings().provider].label}`, "st-ok", "shield") : _chip(ai.why, "st-muted", "shield")));
+      // đọc xong hết -> mặc định thu gọn (chiếm chỗ); user bấm mở/thu thì giữ theo lựa chọn đó
+      const nRead = recs.filter((r) => r.read && r.read.ok).length;
+      const open = this.readsOpen != null ? this.readsOpen : nRead < recs.length;
+      const tog = D.iconButton(open ? "chevronUp" : "chevron", open ? "Thu gọn" : "Mở ảnh", () => { this.readsOpen = !open; this._render(); }, "soft fv-mini");
+      tog.classList.add("fill-reads-tog");
+      const card = el("div", { class: "card fill-card fill-reads" + (open ? "" : " folded") },
+        el("div", { class: "card-head" }, D.icon("pdf", "head-ico"), el("span", { text: "Ảnh trang 1 gửi AI" }),
+          nRead ? _chip(`Đã đọc ${nRead}/${recs.length}`, nRead === recs.length ? "st-ok" : "st-warn", "check") : null,
+          el("span", { class: "grow" }),
+          ai.ok ? _chip(`AI: ${TX.ai.adapters[TX.ai.settings().provider].label}`, "st-ok", "shield") : _chip(ai.why, "st-muted", "shield"), tog));
+      if (!open) return card;
       if (!ai.ok) card.append(el("div", { class: "muted small", text: "Giá trị trong PDF nhập tay ở bảng dưới (bấm tên PDF để mở xem). Bật AI ở Cấu hình › AI để đọc tự động." }));
       const grid = el("div", { class: "fill-reads-grid" });
       for (const rec of recs) {
@@ -705,24 +698,71 @@
           box.append(rec.read.ok ? el("div", { class: "ok-text small", text: `✓ Đã đọc bằng AI (${(rec.read.unsure || []).length ? "có chỗ AI không chắc" : "đủ"})` })
             : el("div", { class: "fv-err", text: rec.read.error || "Lỗi đọc." }));
         }
-        const row = el("div", { class: "row" });
-        if (!ro && this.pdfFiles.has(rec.sha256)) row.append(D.button("Sửa vùng cắt…", () => this._cropDialog(rec), "soft fv-mini"));
-        if (!ro) {
-          const rd = D.button(rec.read && rec.read.ok ? "Đọc lại bằng AI" : "Đọc bằng AI", () => this._readAI(rec), "primary fv-mini");
-          rd.disabled = !ai.ok || !cap.image;
-          rd.title = !ai.ok ? ai.why : !cap.image ? "Chưa có ảnh" : "";
-          row.append(rd);
-        }
-        box.append(row);
+        if (!ro && this.pdfFiles.has(rec.sha256)) box.append(el("div", { class: "row" }, D.button("Sửa vùng cắt…", () => this._cropDialog(rec), "soft fv-mini")));
         grid.append(box);
       }
       card.append(grid);
-      if (!ro && ai.ok && recs.length > 1) {
-        const all = D.button("Đọc tất cả bằng AI", () => this._readAll(recs), "soft");
-        all.disabled = recs.some((r) => !r.capture || !r.capture.image);
+      if (!ro && ai.ok) {
+        // 1 lần gửi cho mọi ảnh (gom ảnh, AI trả kết quả theo từng ảnh)
+        const done = recs.some((r) => r.read && r.read.ok);
+        const all = D.button(`${done ? "Đọc lại" : "Đọc"} bằng AI${recs.length > 1 ? ` (${recs.length} ảnh, gửi 1 lần)` : ""}`, () => this._readAll(recs), "primary");
+        const missing = recs.filter((r) => !r.capture || !r.capture.image);
+        all.disabled = !!missing.length;
+        all.title = missing.length ? `Chưa có ảnh: ${missing.map((r) => r.name).join(", ")}` : "";
         card.append(el("div", { class: "row" }, all));
       }
       return card;
+    }
+
+    /** Cảnh báo của 1 giá trị AI đọc: kiểm không đạt + lệch giữa các PDF. -> [{ kind, text }] */
+    _aiWarns(v) {
+      const out = (v.checks || []).filter((x) => !x.ok).map((c) => ({ kind: "check", text: `${CHECK_VI[c.id] || c.id}: ${c.msg || ""}` }));
+      if ((v.reads || []).length > 1 && new Set(v.reads.map((x) => x.value)).size > 1) out.push({ kind: "mismatch", text: "Lệch giữa các PDF" });
+      return out;
+    }
+
+    /** Modal nhỏ cho 1 giá trị AI đọc từ PDF: ảnh, độ chắc, viết tay, cảnh báo, lệch giữa PDF (chọn nhanh), sửa, xác nhận. */
+    async _aiValueDialog(f) {
+      const S = this.session, v = S.values[f.name];
+      if (!v) return;
+      const ro = this._ro();
+      const conf = v.confidence === "high" ? "chắc" : v.confidence === "medium" ? "vừa" : "không chắc";
+      const content = el("div", { class: "fill-dlg fv-dlg" });
+      content.append(el("div", { class: "fv-ai" }, _chip(`AI · ${conf}`, v.confidence === "high" ? "st-ok" : v.confidence === "medium" ? "st-warn" : "st-err"),
+        v.handwritten ? _chip("viết tay — đối chiếu ảnh", "st-warn") : null,
+        _chip(v.status === "pending" ? "Chờ xác nhận" : v.status === "edited" ? "Đã sửa" : "Đã xác nhận", v.status === "pending" ? "st-warn" : "st-ok")));
+      const rec = S.pdfs.find((p) => p.name === v.pdf);
+      if (rec && rec.capture && rec.capture.image) {
+        const img = this._imgOf(rec.capture);
+        img.classList.add("fv-dlg-img");
+        img.title = "Bấm để phóng to";
+        img.addEventListener("click", () => this._previewCapture(rec));
+        content.append(el("div", { class: "muted small", text: `Ảnh trang 1 — ${rec.name}` }), img);
+      }
+      const inp = D.valueInput(f.type, v.error ? v.raw : _fmt(f, v.value) || "", { class: "fv-input", placeholder: HOLDER[f.type] || "" });
+      inp.disabled = ro;
+      for (const c of (v.checks || []).filter((x) => !x.ok)) content.append(el("div", { class: "fv-warn", text: `${CHECK_VI[c.id] || c.id}: ${c.msg || ""}` }));
+      if ((v.reads || []).length > 1 && new Set(v.reads.map((x) => x.value)).size > 1) {
+        const box = el("div", { class: "fv-mis" }, el("div", { class: "fv-err", text: "Lệch giữa các PDF — chọn giá trị đúng:" }));
+        for (const r of v.reads) {
+          const pick = D.button("Dùng", () => { D.setInputValue(inp, _fmt(f, r.value) || r.value); inp.focus(); }, "soft fv-mini");
+          pick.disabled = ro;
+          box.append(el("div", { class: "fv-mis-row" }, el("span", { class: "grow" }, el("b", { text: _fmt(f, r.value) || r.value }), el("span", { class: "muted small", text: ` — ${r.pdf}` })), pick));
+        }
+        content.append(box);
+      }
+      content.append(el("label", { class: "small fv-dlg-lbl", text: `${f.label}${f.type === "date" ? " (dd/mm/yyyy)" : ""}` }), inp);
+      const buttons = [{ label: "Đóng", value: false, cancel: true }];
+      if (!ro) buttons.push({ label: "Lưu & xác nhận", value: true, default: true, kind: "primary" });
+      if (!(await D.dialog({ title: f.label, content, buttons }))) return;
+      this._act(() => {
+        const cur = v.error ? v.raw : _fmt(f, v.value) || "";
+        const nv = D.inputValue(inp);
+        if (nv.trim() !== String(cur).trim()) {
+          const r = TX.fill.setValue(S, this.fs, f.name, nv, { pdf: v.pdf });
+          if (!r.ok) throw new Error(r.error);
+        } else TX.fill.confirmValues(S, [f.name]);
+      });
     }
 
     async _previewCapture(rec) {
@@ -733,37 +773,33 @@
     /** Hộp xem trước trước khi gửi (spec: luôn xem ảnh sẽ gửi): ảnh + ước chi phí. -> true = gửi */
     async _confirmSend(recs) {
       const st = TX.ai.settings(), model = st.models[st.provider] || TX.ai.adapters[st.provider].defaultModel;
-      let usd = 0, unknown = false;
-      for (const r of recs) {
-        const e = TX.ai.estimate({ model, inputChars: 1200, images: [{ w: r.capture.px[0], h: r.capture.px[1] }], outputTokens: 200 });
-        if (e.usd == null) unknown = true; else usd += e.usd;
-      }
+      const e = TX.ai.estimate({ model, inputChars: 800 + 400 * recs.length, images: recs.map((r) => ({ w: r.capture.px[0], h: r.capture.px[1] })),
+        outputTokens: 200 * recs.length });
+      const usd = e.usd || 0, unknown = e.usd == null;
       const content = el("div", { class: "fill-dlg fill-cap-dlg" },
-        el("div", { class: "muted small", text: `Gửi tới ${TX.ai.adapters[st.provider].label} (${model}): ${recs.length} ảnh, ảnh KHÔNG che. ` +
+        el("div", { class: "muted small", text: `Gửi tới ${TX.ai.adapters[st.provider].label} (${model}): ${recs.length} ảnh trong 1 lần gửi, ảnh KHÔNG che, không gửi tên file. ` +
           (unknown ? "Chưa có giá model này — không ước được chi phí." : `Ước ≤ ${usd.toFixed(4)} USD.`) }),
         ...recs.map((r) => el("div", null, el("div", { class: "small", text: r.name }), this._imgOf(r.capture))));
       return D.dialog({ title: "Gửi ảnh cho AI đọc?", content, buttons: [{ label: "Huỷ", value: false, cancel: true }, { label: "Gửi", value: true, default: true, kind: "primary" }] });
     }
 
-    async _readAI(rec) { return this._readAll([rec]); }
-
     async _readAll(recs) {
       if (!(await this._confirmSend(recs))) return;
       const msgs = [];
-      for (const rec of recs) {
-        const b = D.busy(`AI đang đọc ${rec.name}…`);
-        try {
-          const r = await TX.fill.readImage(this.session, this.fs, rec, { mime: "image/jpeg", base64: rec.capture.image, w: rec.capture.px[0], h: rec.capture.px[1], bytes: rec.capture.bytes });
-          if (!r.ok) msgs.push(`${rec.name}: ${r.error}`);
-        } catch (e) {
-          msgs.push(`${rec.name}: ${D.errText(e)}`);
-        } finally { b.close(); }
-      }
+      const b = D.busy(`AI đang đọc ${recs.length} ảnh…`);
+      try {
+        const items = recs.map((rec) => ({ rec, image: { mime: "image/jpeg", base64: rec.capture.image, w: rec.capture.px[0], h: rec.capture.px[1], bytes: rec.capture.bytes } }));
+        const rs = await TX.fill.readImages(this.session, this.fs, items);
+        rs.forEach((r, k) => { if (!r.ok) msgs.push(`${recs[k].name}: ${r.error}`); });
+      } catch (e) {
+        msgs.push(D.errText(e));
+      } finally { b.close(); }
+      this.readsOpen = null;                           // đọc xong -> về mặc định (đủ thì thu gọn)
       await this._save();
       this._render();
       UI.bus.emit("fill-changed");
       if (msgs.length) await D.error("AI chưa đọc được", msgs.join("\n") + "\n\nCó thể sửa vùng cắt rồi đọc lại, hoặc nhập tay ở bảng.");
-      else D.toast("AI đã đọc xong — kiểm tra rồi xác nhận từng giá trị.");
+      else D.toast("AI đã đọc xong — xem các dòng có cảnh báo, rồi bấm “Xác nhận tất cả Từ PDF”.");
     }
 
     /** Kéo khung cắt trên ảnh trang 1. Nút: Huỷ / Dùng vùng này / Lưu vùng này cho hồ sơ. */
@@ -840,31 +876,35 @@
         const derived = f.source === "derived";
         const over = derived && v && v.origin === "user";
         const editing = !derived || over || (this.overrideOpen && this.overrideOpen.has(f.name));
+        // giá trị lấy từ Cấu hình (đúng định dạng): khoá, sửa ở Cấu hình › Điền mẫu
+        const fixed = !!(v && v.origin === "saved" && !v.error);
+        // giá trị AI đọc từ PDF: khoá ô; xem ảnh / cảnh báo / sửa / xác nhận trong modal nhỏ
+        const aiv = !!(v && v.origin === "ai_pdf");
+        const warns = aiv ? this._aiWarns(v) : [];
+        const redFlag = aiv && warns.length && v.status === "pending";
         const shown = v ? (v.error ? v.raw : _fmt(f, v.value)) : (derived ? _fmt(f, vals[f.name]) : "");
-        const inp = el("input", { type: "text", class: "fv-input" + (v && v.error ? " bad" : ""), value: shown || "",
+        // kiểu ngày: ô chọn ngày (giá trị sai định dạng không hiện được trong ô ngày -> để ô chữ cho user thấy và sửa)
+        const inp = D.valueInput(v && v.error ? "text" : f.type, shown || "", { class: "fv-input" + (v && v.error ? " bad" : ""),
           placeholder: derived && !editing ? "(thiếu dữ liệu nguồn)" : HOLDER[f.type] || "" });
-        inp.readOnly = ro || !editing;
+        inp.readOnly = ro || !editing || fixed;
+        if (fixed) { inp.disabled = true; inp.classList.add("fv-fixed"); inp.title = "Lấy từ Cấu hình › Điền mẫu — sửa ở đó"; }
+        if (aiv) {
+          inp.disabled = true; inp.classList.add("fv-fixed");
+          if (redFlag) inp.classList.add("fv-warnbox");
+          inp.title = "AI đọc từ PDF — bấm nút bên cạnh để xem ảnh, cảnh báo, sửa hoặc xác nhận";
+        }
         inp.addEventListener("change", () => this._act(() => {
-          TX.fill.setValue(S, this.fs, f.name, inp.value, { pdf: this._pdfFor(f) });
+          TX.fill.setValue(S, this.fs, f.name, D.inputValue(inp), { pdf: this._pdfFor(f) });
           if (this.overrideOpen) this.overrideOpen.delete(f.name);
         }));
-        td.append(inp);
-        if (v && v.origin === "ai_pdf") {
-          const tags = el("div", { class: "fv-ai" }, _chip(`AI · ${v.confidence === "high" ? "chắc" : v.confidence === "medium" ? "vừa" : "không chắc"}`,
-            v.confidence === "high" ? "st-ok" : v.confidence === "medium" ? "st-warn" : "st-err"),
-            v.handwritten ? _chip("viết tay — xem ảnh", "st-warn") : null);
-          const rec = S.pdfs.find((p) => p.name === v.pdf);
-          if (rec && rec.capture && rec.capture.image) {
-            const a = el("a", { class: "fv-pdf", text: "ảnh" });
-            a.addEventListener("click", () => this._previewCapture(rec));
-            tags.append(a);
-          }
-          td.append(tags);
-          for (const c of (v.checks || []).filter((x) => !x.ok)) td.append(el("div", { class: "fv-warn", text: `${CHECK_VI[c.id] || c.id}: ${c.msg || ""}` }));
-          if ((v.reads || []).length > 1 && new Set(v.reads.map((x) => x.value)).size > 1) {
-            td.append(el("div", { class: "fv-err", text: "Lệch giữa các PDF — " + v.reads.map((x) => `${x.pdf}: ${x.value}`).join("; ") }));
-          }
-        }
+        if (aiv) {
+          const conf = v.confidence === "high" ? "chắc" : v.confidence === "medium" ? "vừa" : "không chắc";
+          const mb = D.button(`AI · ${conf}${v.handwritten ? " · viết tay" : ""}${warns.length ? ` · ⚠ ${warns.length}` : ""}`,
+            () => this._aiValueDialog(f), "soft fv-mini fv-aibtn " + (redFlag ? "bad" : v.confidence === "high" && !v.handwritten ? "ok" : "mid"));
+          mb.title = "Xem ảnh, cảnh báo, sửa / xác nhận giá trị";
+          td.append(el("div", { class: "fv-inrow fv-ai" }, inp, mb));
+        } else if (this._aiSlot) td.append(el("div", { class: "fv-inrow" }, inp, el("span", { class: "fv-slot" })));
+        else td.append(inp);
         if (v && v.error) td.append(el("div", { class: "fv-err", text: v.error }));
         else if (!_empty(vals[f.name])) {
           for (const w of TX.fill_fields.validate(f, vals[f.name])) {
@@ -888,10 +928,15 @@
         }
         // --- trạng thái
         if (derived && !over) status = _empty(vals[f.name]) ? _chip("Thiếu nguồn", "st-muted") : _chip("Tự tính", "st-ok", "check");
+        else if (fixed) status = _chip("Từ Cấu hình", "st-ok", "check");
+        else if (redFlag) {
+          status = el("span", { class: "fv-st" }, _chip("Có cảnh báo", "st-err"),
+            ro ? null : D.button("Kiểm tra", () => this._aiValueDialog(f), "soft fv-mini"));
+        }
         else if (v && v.error) status = _chip("Sai định dạng", "st-err");
         else if (v && v.status === "pending") {
           status = el("span", { class: "fv-st" }, _chip("Chờ xác nhận", "st-warn"),
-            ro ? null : D.button("Xác nhận", () => this._act(() => TX.fill.confirmValues(S, [f.name])), "soft fv-mini"));
+            ro || f.source === "pdf" ? null : D.button("Xác nhận", () => this._act(() => TX.fill.confirmValues(S, [f.name])), "soft fv-mini"));
         } else if (v && v.status === "edited") status = _chip("Đã sửa", "st-ok", "check");
         else if (v) status = _chip("Đã xác nhận", "st-ok", "check");
         else if (f.required && f.fill !== false) status = _chip("Thiếu", "st-err");
@@ -915,18 +960,28 @@
       return tr;
     }
 
+    /** Một nút xác nhận mọi giá trị "Từ PDF" đang chờ (thay cho nút từng dòng). Có cảnh báo / viết tay -> hỏi lại 1 lần. */
+    _confirmPdfBtn(fields) {
+      const S = this.session;
+      const pend = fields.map((f) => S.values[f.name]).filter((v) => v && v.status === "pending" && !v.error && !_empty(v.value));
+      const b = D.button(pend.length ? `Xác nhận tất cả Từ PDF (${pend.length})` : "Đã xác nhận Từ PDF", async () => {
+        const label = (v) => (fields.find((f) => f.name === v.field) || { label: v.field }).label;
+        const risky = pend.filter((v) => v.origin === "ai_pdf" && (this._aiWarns(v).length || !v.tick));
+        if (risky.length) {
+          const lines = risky.map((v) => `• ${label(v)}: ${this._aiWarns(v).map((w) => w.kind === "mismatch" ? "lệch giữa các PDF" : "cảnh báo kiểm tra").join(", ") || (v.handwritten ? "viết tay" : "AI không chắc")}`);
+          if (!(await D.confirm("Xác nhận tất cả giá trị Từ PDF?", `${risky.length} trường nên xem lại (bấm nút AI ở dòng đó để xem ảnh):\n${lines.join("\n")}\n\nVẫn xác nhận cả ${pend.length} trường?`))) return;
+        }
+        this._act(() => TX.fill.confirmValues(S, pend.map((v) => v.field)));
+      }, pend.length ? "primary fv-mini" : "soft fv-mini");
+      b.disabled = !pend.length;
+      b.title = "Xác nhận mọi giá trị đọc từ PDF đang chờ. Muốn sửa 1 giá trị thì sửa ở dòng đó trước (hoặc bấm nút AI).";
+      return b;
+    }
+
     _renderData() {
       const S = this.session, fs = this.fs, ro = this._ro();
       const vals = TX.fill.values(S, fs);
-      const sure = Object.values(S.values).filter((v) => v.status === "pending" && !v.error && !_empty(v.value) && (v.origin !== "ai_pdf" || v.tick)).map((v) => v.field);
-      const nPend = sure.length;
       const bar = el("div", { class: "fill-toolbar" });
-      if (!ro) {
-        const b = D.button(`Xác nhận các giá trị chắc chắn (${nPend})`, () => this._act(() => TX.fill.confirmValues(S, sure)), "primary");
-        b.title = "Giá trị AI viết tay / không chắc / lệch kiểm tra không nằm trong nút này — xác nhận từng cái.";
-        b.disabled = !nPend;
-        bar.append(b);
-      }
       if (!this._aiReady().ok) bar.append(el("span", { class: "muted", text: "AI đang tắt — giá trị trong PDF nhập tay (bấm tên PDF để mở xem)." }));
       this._autoCapture();
       const saved = TX.fill.savedValues();
@@ -934,13 +989,18 @@
         bar.append(el("div", { class: "fill-note" }, D.icon("info"),
           "Chưa có thông tin cố định (Bên B) trong Cấu hình › Điền mẫu — nhập ở đó để lần sau tự điền. Lần này nhập trực tiếp dưới đây."));
       }
-      const tbl = el("table", { class: "fill-vtbl" },
+      // có giá trị AI -> chừa ô nút AI cố định ở mọi dòng để các ô nhập thẳng hàng
+      this._aiSlot = Object.values(S.values).some((v) => v.origin === "ai_pdf");
+      const tbl = el("table", { class: "fill-vtbl" + (this._aiSlot ? " has-ai" : "") },
+        el("colgroup", null, el("col", { class: "c-name" }), el("col", { class: "c-val" }), el("col", { class: "c-src" }), el("col", { class: "c-st" })),
         el("thead", null, el("tr", null, ...["Trường", "Giá trị", "Nguồn", "Trạng thái"].map((h) => el("th", { text: h })))));
       const tb = el("tbody");
       for (const [src, label] of SRC_GROUPS) {
         const fields = fs.fields.filter((f) => f.source === src);
         if (!fields.length) continue;
-        tb.append(el("tr", { class: "fv-group" }, el("td", { attrs: { colspan: "4" }, text: label })));
+        const head = el("div", { class: "fv-group-h" }, el("span", { class: "grow", text: label }));
+        if (src === "pdf" && !ro) head.append(this._confirmPdfBtn(fields));
+        tb.append(el("tr", { class: "fv-group" }, el("td", { attrs: { colspan: "4" } }, head)));
         for (const f of fields) {
           // trường saved trống -> cho nhập trực tiếp (vẫn tính là "Nhập tay")
           tb.append(this._valueRow(f, vals, ro));
@@ -950,7 +1010,13 @@
       this.body.append(bar);
       const reads = this._renderPdfReads(ro);
       if (reads) this.body.append(reads);
-      this.body.append(tbl);
+      // bảng giá trị: thẻ riêng có tiêu đề (tách hẳn khỏi thẻ ảnh phía trên)
+      const g = TX.fill.can_advance(S, fs);
+      const nLeft = g.pending ? g.pending.length : 0;
+      this.body.append(el("div", { class: "card fill-card fill-values" },
+        el("div", { class: "card-head" }, D.icon("database", "head-ico"), el("span", { text: "Giá trị các trường" }),
+          _chip(nLeft ? `Còn ${nLeft} trường chưa duyệt / chưa có giá trị` : "Đã duyệt đủ", nLeft ? "st-warn" : "st-ok", nLeft ? null : "check")),
+        tbl));
       for (const f of fs.fields.filter((x) => x.type === "list")) this.body.append(this._renderListPanel(f, ro));
     }
 
@@ -1129,9 +1195,12 @@
       if (item) { item.classList.add("sel"); if (from !== "list") item.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
     }
 
-    async _addSpotFromSelection(preview) {
-      const loc = _selection(preview);
+    async _addSpotFromSelection(preview, built) {
+      let loc = _selection(preview);
       if (!loc) { await D.info("Thêm chỗ điền", "Bôi chọn chữ cần thay (hoặc bấm vào chỗ cần chèn) trong bản xem trước bên trái, trong cùng một đoạn, rồi bấm lại nút này."); return; }
+      if (built) {
+        try { loc = this._origLoc(loc, built); } catch (e) { await D.info("Thêm chỗ điền", D.errText(e)); return; }
+      }
       const fields = this.fs.fields.filter((f) => f.fill !== false && f.type !== "list");
       const p = TX.docx.findPara(this.doc, loc.para);
       const quote = p ? p.para.text.slice(loc.start, loc.end) : "";
@@ -1148,70 +1217,6 @@
         const sp = TX.fill.addSpot(this.session, this.doc, Object.assign({}, loc, { action: asel.value, field: fsel.value || null }));
         this.selSpot = sp.id;
       });
-    }
-
-    _renderSpots() {
-      const S = this.session, ro = this._ro();
-      const vals = TX.fill.values(S, this.fs);
-      const colorOf = (s) => s.status === "accepted" ? (s.field || s.action === "delete" ? "green" : "yellow") : _auto(s) ? s.color : "red";
-      const lost = (s) => (s.flags || []).some((f) => f === "not_found" || f === "ambiguous");     // AI trả nhưng không định vị được
-      const shown = S.spots.filter((s) => s.status !== "rejected" && s.kind !== "row" && !lost(s)).map((s) => Object.assign({}, s, { color: colorOf(s) }));
-      const n = { pending: 0, accepted: 0, rejected: 0 };
-      for (const s of S.spots) n[s.status]++;
-      const docEl = renderDoc(this.doc, shown);
-      this._markRows(docEl);
-      const preview = el("div", { class: "fill-preview", dataset: { keep: "spots-prev" } }, docEl);
-      preview.addEventListener("click", (ev) => { const m = ev.target.closest("[data-spot]"); if (m) this._selSpot(m.dataset.spot, "doc"); });
-      const bar = el("div", { class: "fill-toolbar" },
-        _chip(`${n.pending} chờ duyệt`, n.pending ? "st-err" : "st-muted"), _chip(`${n.accepted} nhận`, "st-ok"), _chip(`${n.rejected} bỏ`, "st-muted"));
-      if (!ro) {
-        const ai = this._aiReady();
-        const fb = D.iconButton("search", "Tìm bằng AI…", () => this._locateDialog(), "soft");
-        fb.disabled = !ai.ok;
-        fb.title = ai.ok ? "Gửi văn bản mẫu ĐÃ CHE cho AI tìm chỗ điền (xem trước trước khi gửi)" : ai.why;
-        bar.append(fb);
-        const greens = S.spots.filter((x) => _auto(x) && x.status === "pending" && x.color === "green");
-        if (greens.length) {
-          const src = [...new Set(greens.map((x) => (x.origin === "ai" ? "AI" : "mẫu đã nhớ")))].join(" + ");
-          bar.append(D.button(`Nhận ${greens.length} chỗ xanh (${src})`, () => this._act(() => {
-            for (const x of greens) TX.fill.setSpot(S, this.fs, x.id, { status: "accepted" });
-          }), "primary"));
-        }
-        bar.append(D.iconButton("pen", "Thêm chỗ điền từ chữ đang bôi", () => this._addSpotFromSelection(preview), "soft"));
-        const b = D.button(`Bỏ các chỗ còn chờ (${n.pending})`, async () => {
-          if (await D.confirm("Bỏ các chỗ còn chờ?", `${n.pending} chỗ code quét thấy nhưng chưa nhận sẽ được đánh dấu "Bỏ" (không điền).`)) {
-            this._act(() => TX.fill.rejectPending(S));
-          }
-        }, "soft");
-        b.disabled = !n.pending;
-        bar.append(b);
-      }
-      bar.append(el("span", { class: "muted fill-legend" }, el("span", { class: "spot spot-red", text: "đỏ" }), " chờ duyệt · ",
-        el("span", { class: "spot spot-yellow", text: "vàng" }), " nhận, chưa gán trường · ", el("span", { class: "spot spot-green", text: "xanh" }), " sẽ điền"));
-      const list = el("div", { class: "fill-spot-list", dataset: { keep: "spots-list" } });
-      const groups = [["pending", "Chờ duyệt"], ["accepted", "Đã nhận"], ["rejected", "Đã bỏ"]];
-      for (const [st, label] of groups) {
-        const items = S.spots.filter((s) => s.status === st && s.kind !== "row").sort(_byDoc);
-        const rowsHere = S.spots.filter((s) => s.status === st && s.kind === "row");
-        if (rowsHere.length) {
-          const box = el("div", { class: "fill-grp" }, el("div", { class: "fill-grp-h", text: `Bảng lặp — ${label.toLowerCase()} (${rowsHere.length})` }));
-          for (const sp of rowsHere) box.append(this._rowItem(sp, ro));
-          list.append(box);
-        }
-        if (!items.length) continue;
-        const box = st === "rejected" ? el("details", { class: "fill-grp" }, el("summary", { class: "fill-grp-h", text: `${label} (${items.length})` }))
-          : el("div", { class: "fill-grp" }, el("div", { class: "fill-grp-h", text: `${label} (${items.length})` }));
-        for (const sp of items) box.append(this._spotItem(sp, vals, ro));
-        list.append(box);
-      }
-      if ((S.locate_unsure || []).length) {
-        const box = el("details", { class: "fill-grp" }, el("summary", { class: "fill-grp-h", text: `AI không chắc (${S.locate_unsure.length})` }));
-        for (const u of S.locate_unsure) box.append(el("div", { class: "fsi" }, el("span", { class: "muted", text: u.para + " " }), el("mark", { text: u.quote || "▮" }),
-          el("div", { class: "muted", text: u.reason || "" })));
-        list.append(box);
-      }
-      this.body.append(bar, el("div", { class: "fill-split" }, preview, list));
-      if (this.selSpot) requestAnimationFrame(() => this._selSpot(this.selSpot, "keep"));
     }
 
     // ---------------------------------------------------------------- bước 3: AI tìm chỗ điền (spec §5.2, §6.3; T055)
@@ -1245,10 +1250,14 @@
       const info = el("div", { class: "small" }, `Gửi tới ${TX.ai.adapters[st.provider].label} (${req.model}): ${chars.toLocaleString("vi-VN")} ký tự, ` +
         `${req.chunks.length} phần, ${nCodes} chỗ đã che. ` + (req.est && req.est.usd != null ? `Ước ≤ ${req.est.usd.toFixed(4)} USD.` : "Chưa có giá model — không ước được chi phí."));
       const content = el("div", { class: "fill-dlg fill-dlg-wide fill-send" }, info);
+      const pa = req.party || {};
+      content.append(pa.found
+        ? el("div", { class: "fill-party ok small" }, D.icon("check"), el("span", { text: `Mục Bên A (${pa.range})${pa.sig ? ` và ${pa.sig} ô chữ ký Bên A` : ""} đã lược — không gửi, không điền.` }))
+        : el("div", { class: "fill-party warn small" }, D.icon("info"), el("span", { text: "Không nhận ra mục BÊN A trong mẫu — đã che thêm tên/địa chỉ/đại diện sau nhãn cho lần gửi này. Xem kỹ văn bản bên dưới." })));
       if (req.leaks.length) {
         content.append(el("div", { class: "fv-err", text: `Còn ${req.leaks.length} chỗ có thể là dữ liệu nhạy cảm chưa được che — KHÔNG gửi:` }),
           el("ul", null, ...req.leaks.slice(0, 20).map((l) => el("li", { text: `${l.type}: ${l.text}` }))));
-      } else content.append(el("div", { class: "muted small", text: "AI chỉ nhận văn bản đã che dưới đây và tên các trường — không nhận giá trị nào." }));
+      } else content.append(el("div", { class: "muted small", text: "AI chỉ nhận văn bản đã che dưới đây và tên các trường — không nhận giá trị nào. AI trả lại các đoạn có tag {tên_trường}, code tự đặt giá trị vào." }));
       content.append(el("div", { class: "row" }, find, cnt), pre);
       const buttons = [{ label: "Đóng", value: false, cancel: true }];
       if (!req.leaks.length) buttons.push({ label: "Gửi", value: true, default: true, kind: "primary" });
@@ -1258,19 +1267,37 @@
       try { r = await TX.fill.locate(S, this.fs, this.doc); }
       catch (e) { b.close(); await this._save(); this._render(); await D.error("AI chưa tìm được", D.errText(e) + "\n\nVẫn duyệt tiếp được bằng tay."); return; }
       b.close();
+      const n = TX.fill.autoAccept(S, this.fs);
       await this._save();
       this._render();
-      D.toast(`AI đề xuất ${r.added} chỗ (${r.red} đỏ)${r.rows ? `, ${r.rows} dòng mẫu bảng` : ""}${r.unsure ? `, ${r.unsure} chỗ không chắc` : ""}. Duyệt từng chỗ.`);
+      const left = S.spots.filter((x) => x.status === "pending").length;
+      D.toast(`AI gắn ${r.added} chỗ: đã điền ${n}${left ? `, ${left} chỗ cần xử lý (đỏ)` : ""}${r.unsure ? `, ${r.unsure} chỗ AI không chắc` : ""}` +
+        `${r.skipped_scan ? `; ${r.skipped_scan} chỗ AI không gắn -> Đã bỏ` : ""}. Duyệt bản điền.`);
     }
 
     // ---------------------------------------------------------------- bảng lặp (bước 3–4)
-    _rowItem(sp, ro) {
+    _reviewBox(sp, ro, disabled) {
+      const S = this.session;
+      const cb = el("input", { type: "checkbox" });
+      cb.checked = !!sp.reviewed;
+      cb.disabled = ro || !!disabled;
+      cb.addEventListener("change", () => this._act(() => {
+        sp.reviewed = cb.checked;
+        S.decisions.push({ at: new Date().toISOString(), what: "spot.review", ref: sp.id, from: !cb.checked, to: cb.checked });
+      }));
+      return el("label", { class: "fsi-ok" }, cb, " Đúng");
+    }
+
+    /** Dòng mẫu bảng lặp: danh sách + ghép ô -> cột; đã nhận thì có ô "Đúng" và số dòng đã điền. */
+    _rowItem(sp, ro, built) {
       const S = this.session;
       const lists = this.fs.fields.filter((f) => f.type === "list");
-      const col = sp.status === "accepted" ? (sp.list && sp.cells.some((c) => c.col) ? "green" : "yellow") : "red";
-      const item = el("div", { class: "fsi fsi-row", dataset: { spot: sp.id } },
-        el("div", { class: "fsi-head" }, el("span", { class: `spot spot-${col} fsi-id`, text: sp.id }), el("span", { class: "muted", text: sp.para }),
-          el("span", { class: "grow", text: `Bảng lặp — dòng mẫu bảng T${sp.table}` })));
+      const acc = sp.status === "accepted";
+      const col = acc ? (sp.list && sp.cells.some((c) => c.col) ? "green" : "yellow") : "red";
+      const info = acc && built ? (built.rows || []).find((x) => x.id === sp.id) : null;
+      const item = el("div", { class: "fsi fsi-row" + (sp.reviewed ? " done" : ""), dataset: { spot: sp.id } },
+        el("div", { class: "fsi-head" }, acc ? this._reviewBox(sp, ro) : null, el("span", { class: `spot spot-${col} fsi-id`, text: sp.id }),
+          el("span", { class: "muted", text: sp.para }), el("span", { class: "grow", text: `Bảng lặp — dòng mẫu bảng T${sp.table}` })));
       const l = sp.list && S.lists.find((x) => x.field === sp.list);
       const lf = sp.list && lists.find((f) => f.name === sp.list);
       if (!ro && sp.status !== "rejected") {
@@ -1291,17 +1318,24 @@
           tbl.append(el("tr", { class: todo ? "fl-todo" : null }, el("td", { class: "muted", text: `Ô ${c.c}` }), el("td", { text: c.head || "" }), el("td", null, ctl)));
         }
         item.append(tbl);
-        const n = l && l.approved && !l.skipped ? l.rows.length : null;
-        item.append(el("div", { class: "fsi-val" + (n ? "" : " none"),
-          text: n ? `→ ${n} dòng từ "${lf ? lf.label : sp.list}"` : l && l.skipped ? "→ danh sách bỏ qua: giữ dòng mẫu, điền tay" : "→ danh sách chưa duyệt (bước 2)" }));
+        if (info) {
+          const empties = info.n ? sp.cells.filter((c) => c.col && c.col !== "#stt" && info.records.some((r) => !String(r[c.col] || "").trim()))
+            .map((c) => (cols.find((x) => x.name === c.col) || {}).label || c.col) : [];
+          item.append(el("div", { class: "fsi-val" + (info.n ? "" : " none"), text: info.n ? `→ đã điền ${info.n} dòng từ "${lf ? lf.label : sp.list}"` : "→ không có dòng nào — giữ dòng mẫu" }));
+          if (empties.length) item.append(el("div", { class: "fv-warn", text: `Còn ô trống ở cột: ${empties.join(", ")} — điền tay trong Word.` }));
+        } else {
+          const n = l && l.approved && !l.skipped ? l.rows.length : null;
+          item.append(el("div", { class: "fsi-val" + (n ? "" : " none"),
+            text: n ? `→ ${n} dòng từ "${lf ? lf.label : sp.list}"` : l && l.skipped ? "→ danh sách bỏ qua: giữ dòng mẫu, điền tay" : "→ danh sách chưa duyệt (bước 2)" }));
+        }
       }
       if (!ro) {
         const btns = el("div", { class: "fsi-btns" });
-        if (sp.status !== "accepted") btns.append(D.button("Nhận", () => this._act(() => TX.fill.setSpot(S, this.fs, sp.id, { status: "accepted" })), "soft fv-mini"));
+        if (sp.status !== "accepted") btns.append(D.button(sp.status === "rejected" ? "Khôi phục" : "Nhận", () => this._act(() => TX.fill.setSpot(S, this.fs, sp.id, { status: "accepted" })), "soft fv-mini"));
         if (sp.status !== "rejected") btns.append(D.button("Bỏ", () => this._act(() => TX.fill.setSpot(S, this.fs, sp.id, { status: "rejected" })), "soft fv-mini"));
         item.append(btns);
       }
-      item.addEventListener("click", (ev) => { if (!ev.target.closest("select,button")) this._selSpot(sp.id, "list"); });
+      item.addEventListener("click", (ev) => { if (!ev.target.closest("select,button,input,label")) this._selSpot(sp.id, "list"); });
       return item;
     }
 
@@ -1363,7 +1397,7 @@
       const f = this.fs.fields.find((x) => x.name === sp.field);
       if (!f) return;
       const vals = TX.fill.values(this.session, this.fs);
-      const inp = el("input", { type: "text", class: "fv-input", value: _fmt(f, vals[f.name]), placeholder: HOLDER[f.type] || "" });
+      const inp = D.valueInput(f.type, _fmt(f, vals[f.name]), { class: "fv-input", placeholder: HOLDER[f.type] || "" });
       const n = this.session.spots.filter((s) => s.status === "accepted" && s.field === f.name).length;
       const content = el("div", { class: "fill-dlg" }, el("div", null, el("b", { text: f.label })),
         inp, n > 1 ? el("div", { class: "muted", text: `Trường này điền ở ${n} chỗ — sửa sẽ đổi cả ${n} chỗ (các chỗ khác cần xem lại).` }) : null);
@@ -1371,7 +1405,7 @@
         buttons: [{ label: "Huỷ", value: false, cancel: true }, { label: "Lưu", value: true, default: true, kind: "primary" }] });
       if (!ok) return;
       this._act(() => {
-        const r = TX.fill.setValue(this.session, this.fs, f.name, inp.value);
+        const r = TX.fill.setValue(this.session, this.fs, f.name, D.inputValue(inp));
         if (!r.ok) throw new Error(r.error);
         for (const s of this.session.spots) if (s.field === f.name && s.id !== sp.id) delete s.reviewed;
         sp.reviewed = true;
@@ -1379,92 +1413,191 @@
       });
     }
 
+    /** Mã đoạn ở bản đã điền -> đoạn gốc (null nếu là dòng bảng mới sinh). */
+    _origPid(fpid, built) {
+      for (const part of this.doc.parts) {
+        for (let i = 0; i < part.model.paragraphs.length; i++) {
+          const pid = `¶${part.prefix}${part.first + i}`;
+          if (this._finalPid(pid, built) === fpid) return pid;
+        }
+      }
+      return null;
+    }
+    /** Các chỗ đã điền trong 1 đoạn gốc: vị trí gốc [os, oe) và vị trí ở bản đã điền [fs, fe). */
+    _editsIn(pid, built) {
+      const placed = new Map(built.placed.map((x) => [x.id, x]));
+      return this.session.spots.filter((a) => a.status === "accepted" && a.kind !== "row" && a.para === pid && placed.has(a.id)).map((a) => {
+        const pl = placed.get(a.id);
+        return { os: a.action === "insert_after" ? a.end : a.start, oe: a.end, fs: pl.start, fe: pl.end };
+      });
+    }
+    /** Vùng chọn trên bản đã điền -> vị trí trong mẫu gốc (để thêm chỗ điền). */
+    _origLoc(loc, built) {
+      const pid = this._origPid(loc.para, built);
+      if (!pid) throw new Error("Đoạn này là dòng bảng mới sinh từ danh sách — không thêm chỗ điền ở đây.");
+      let shift = 0;
+      for (const e of this._editsIn(pid, built)) {
+        const inside = loc.start < e.fe && e.fs < loc.end || (loc.start === loc.end && loc.start > e.fs && loc.start < e.fe);
+        if (inside) throw new Error("Vùng chọn nằm trong giá trị đã điền — dùng nút Sửa / Bỏ ở chỗ đó trong danh sách bên phải.");
+        if (e.fe <= loc.start) shift += (e.fe - e.fs) - (e.oe - e.os);
+      }
+      return { para: pid, start: loc.start - shift, end: loc.end - shift };
+    }
+    /** Chỗ còn chờ (đỏ) -> dấu tô trên bản đã điền (dời theo các giá trị đã điền phía trước trong cùng đoạn). */
+    _pendingMarks(built) {
+      const out = [];
+      for (const sp of this.session.spots) {
+        if (sp.status !== "pending" || sp.kind === "row" || (sp.flags || []).some((f) => f === "not_found" || f === "ambiguous")) continue;
+        let shift = 0;
+        for (const e of this._editsIn(sp.para, built)) if (e.oe <= sp.start) shift += (e.fe - e.fs) - (e.oe - e.os);
+        out.push({ id: sp.id, para: this._finalPid(sp.para, built), start: sp.start + shift, end: sp.end + shift, field: sp.field,
+          reasons: sp.reasons || [], origin: sp.origin, color: "red" });
+      }
+      return out;
+    }
+
+    /** Một chỗ đã điền: Đúng · trường · giá trị đã ghi · nguồn · Sửa / Bỏ / đổi trường. */
+    _doneItem(sp, built, placed, semW, ro) {
+      const S = this.session;
+      const fields = this.fs.fields.filter((f) => f.fill !== false && f.type !== "list");
+      const f = sp.field && this.fs.fields.find((x) => x.name === sp.field);
+      const pl = placed.get(sp.id);
+      const m = pl && built.models[pl.part_file];
+      const written = pl && m ? m.paragraphs[pl.i].text.slice(pl.start, pl.end) : null;
+      const v = f && S.values[f.name];
+      const srcTxt = !f ? "" : f.source === "derived" && !(v && v.origin === "user") ? `tự tính: ${f.derive}`
+        : v ? (v.origin === "ai_pdf" ? `AI đọc ${v.pdf || "PDF"}` : v.origin === "saved" ? "Cấu hình" : v.pdf ? `user nhập (theo ${v.pdf})` : "user nhập") : "";
+      const why = sp.origin === "user" ? "user thêm" : sp.origin === "memory" ? "nhớ từ lần trước" : sp.origin === "ai"
+        ? [`AI ${sp.rule || ""}`.trim(), ...(sp.flags || []).map((x) => FLAG_VI[x] || x)].join(", ") : "code quét";
+      const orange = sp.origin === "user" || sp.edited;
+      const head = el("div", { class: "fsi-head" }, this._reviewBox(sp, ro, !pl),
+        el("span", { class: `spot spot-${orange ? "orange" : (sp.flags || []).length ? "yellow" : "green"} fsi-id`, text: sp.id }),
+        el("span", { class: "muted", text: sp.para }), el("span", { class: "muted grow fsi-why", text: why }));
+      if (!ro) {
+        if (f) head.append(D.button("Sửa", () => this._editSpotValue(sp), "soft fv-mini"));
+        head.append(D.button("Bỏ", () => this._act(() => TX.fill.setSpot(S, this.fs, sp.id, { status: "rejected" })), "soft fv-mini"));
+      }
+      const item = el("div", { class: "fsi" + (sp.reviewed ? " done" : ""), dataset: { spot: sp.id } }, head);
+      if (!ro && sp.action !== "delete") {
+        const fsel = D.select([["", "— chọn trường —"], ...fields.map((x) => [x.name, x.label])], sp.field || "");
+        fsel.addEventListener("change", () => this._act(() => TX.fill.setSpot(S, this.fs, sp.id, { field: fsel.value || null })));
+        const ctl = el("div", { class: "fsi-ctl" }, fsel);
+        const parts = f ? TX.fill_fields.parts(f.type) : [];
+        if (parts.length > 1) {
+          const psel = D.select(parts.map((x) => [x, PART_VI[x] || x]), sp.part || "full");
+          psel.addEventListener("change", () => this._act(() => TX.fill.setSpot(S, this.fs, sp.id, { part: psel.value })));
+          ctl.append(psel);
+        }
+        item.append(ctl);
+      } else item.append(el("div", null, el("b", { text: f ? f.label + (sp.part && sp.part !== "full" ? ` (${PART_VI[sp.part]})` : "") : "Xoá chữ hướng dẫn" })));
+      item.append(sp.action === "delete" ? el("div", { class: "fsi-quote" }, "Đã xoá: ", el("s", { text: sp.quote }))
+        : el("div", { class: "fsi-val" + (written ? "" : " none"), text: written ? written.trim() : !f ? "chưa gán trường" : "chưa điền được — thiếu giá trị (quay lại bước 2)" }));
+      if (srcTxt) item.append(el("div", { class: "muted fv-sub", text: "Nguồn: " + srcTxt }));
+      for (const w of semW.filter((x) => x.spot === sp.id)) item.append(el("div", { class: "fv-warn", text: `AI nghi: ${w.msg}` }));
+      item.addEventListener("click", (ev) => { if (!ev.target.closest("input,button,label,select")) this._selSpot(sp.id, "list"); });
+      return item;
+    }
+
+    // ---------------------------------------------------------------- bước Duyệt bản điền (gộp chọn chỗ + duyệt, chốt 2026-12-14)
     _renderReview() {
       const S = this.session, ro = this._ro();
+      const vals = TX.fill.values(S, this.fs);
       const built = TX.fill.build(S, this.fs, this.doc, { mode: "direct", keep_highlight: false, strip_yellow: false });
-      const marks = [...this._placedMarks(built), ...this._rowMarks(built)];
+      const marks = [...this._placedMarks(built), ...this._rowMarks(built), ...this._pendingMarks(built)];
       const preview = el("div", { class: "fill-preview", dataset: { keep: "rev-prev" } }, renderDoc(this._previewDoc(built), marks));
-      preview.addEventListener("click", (ev) => { const m = ev.target.closest("[data-spot]"); if (m) this._selSpot(m.dataset.spot, "doc"); });
-      const acc = S.spots.filter((s) => s.status === "accepted" && s.kind !== "row").sort(_byDoc);
-      const accRows = S.spots.filter((s) => s.status === "accepted" && s.kind === "row");
+      preview.addEventListener("click", (ev) => { const mk = ev.target.closest("[data-spot]"); if (mk) this._selSpot(mk.dataset.spot, "doc"); });
+      const lost = (x) => (x.flags || []).some((f) => f === "not_found" || f === "ambiguous");
+      const pending = S.spots.filter((x) => x.status === "pending" && x.kind !== "row").sort(_byDoc);
+      const rows = S.spots.filter((x) => x.kind === "row" && x.status !== "rejected");
+      const acc = S.spots.filter((x) => x.status === "accepted" && x.kind !== "row").sort(_byDoc);
+      const accRows = rows.filter((x) => x.status === "accepted");
+      const rejected = S.spots.filter((x) => x.status === "rejected");
       const placed = new Map(built.placed.map((x) => [x.id, x]));
-      const list = el("div", { class: "fill-spot-list", dataset: { keep: "rev-list" } });
-      const nDone = [...acc, ...accRows].filter((s) => s.reviewed).length;
       const semW = (S.semantic && S.semantic.warnings) || [];
-      for (const sp of accRows) {
-        const info = (built.rows || []).find((x) => x.id === sp.id);
-        const cb = el("input", { type: "checkbox" });
-        cb.checked = !!sp.reviewed;
-        cb.disabled = ro;
-        cb.addEventListener("change", () => this._act(() => {
-          sp.reviewed = cb.checked;
-          S.decisions.push({ at: new Date().toISOString(), what: "spot.review", ref: sp.id, from: !cb.checked, to: cb.checked });
-        }));
-        const lf = this.fs.fields.find((f) => f.name === sp.list);
-        const empties = info && info.n ? sp.cells.filter((c) => c.col && c.col !== "#stt" && info.records.some((r) => !String(r[c.col] || "").trim()))
-          .map((c) => (TX.fill.rowColumns(this.fs, sp.list).find((x) => x.name === c.col) || {}).label || c.col) : [];
-        list.append(el("div", { class: "fsi fsi-row" + (sp.reviewed ? " done" : ""), dataset: { spot: sp.id } },
-          el("div", { class: "fsi-head" }, el("label", { class: "fsi-ok" }, cb, " Đúng"), el("span", { class: "spot spot-green fsi-id", text: sp.id }),
-            el("span", { class: "muted", text: `bảng T${sp.table}` })),
-          el("div", null, el("b", { text: `Bảng lặp: ${lf ? lf.label : sp.list}` })),
-          el("div", { class: "fsi-val" + (info && info.n ? "" : " none"), text: info && info.n ? `${info.n} dòng đã điền` : "không có dòng nào — giữ dòng mẫu" }),
-          empties.length ? el("div", { class: "fv-warn", text: `Còn ô trống ở cột: ${empties.join(", ")} — điền tay trong Word.` }) : null));
+      const list = el("div", { class: "fill-spot-list", dataset: { keep: "rev-list" } });
+      const nPend = pending.length + rows.filter((x) => x.status === "pending").length;
+      if (nPend) {
+        const box = el("div", { class: "fill-grp fill-grp-todo" }, el("div", { class: "fill-grp-h", text: `Cần xử lý (${nPend})` }),
+          el("div", { class: "muted small", text: (this.session.ai_calls || []).some((c) => c.kind === "locate" && c.ok) ? "Tag AI gắn mà code không đặt được vào văn bản. Chọn trường để điền, hoặc Bỏ." : "Chưa chạy AI — đây là các chỗ code quét thấy. Bấm Tìm bằng AI, hoặc chọn trường / Bỏ." }));
+        for (const sp of pending) {
+          const it = this._spotItem(sp, vals, ro);
+          if (lost(sp) && sp.ai_text) it.append(el("div", { class: "muted fv-sub", text: "AI trả: " + sp.ai_text }));
+          box.append(it);
+        }
+        for (const sp of rows.filter((x) => x.status === "pending")) box.append(this._rowItem(sp, ro, built));
+        list.append(box);
       }
-      for (const sp of acc) {
-        const f = sp.field && this.fs.fields.find((x) => x.name === sp.field);
-        const pl = placed.get(sp.id);
-        const m = pl && built.models[pl.part_file];
-        const written = pl && m ? m.paragraphs[pl.i].text.slice(pl.start, pl.end) : null;
-        const v = f && S.values[f.name];
-        const srcTxt = !f ? "" : f.source === "derived" && !(v && v.origin === "user") ? `tự tính: ${f.derive}`
-          : v ? (v.origin === "ai_pdf" ? `AI đọc ${v.pdf || "PDF"}` : v.origin === "saved" ? "Cấu hình" : v.pdf ? `user nhập (theo ${v.pdf})` : "user nhập") : "";
-        const cb = el("input", { type: "checkbox" });
-        cb.checked = !!sp.reviewed;
-        cb.disabled = ro || !pl;
-        cb.addEventListener("change", () => this._act(() => {
-          sp.reviewed = cb.checked;
-          S.decisions.push({ at: new Date().toISOString(), what: "spot.review", ref: sp.id, from: !cb.checked, to: cb.checked });
-        }));
-        const item = el("div", { class: "fsi" + (sp.reviewed ? " done" : ""), dataset: { spot: sp.id } },
-          el("div", { class: "fsi-head" }, el("label", { class: "fsi-ok" }, cb, " Đúng"),
-            el("span", { class: `spot spot-${sp.origin === "user" || sp.edited ? "orange" : "green"} fsi-id`, text: sp.id }),
-            el("span", { class: "muted", text: sp.para }), el("span", { class: "grow" }),
-            f && !ro ? D.button("Sửa", () => this._editSpotValue(sp), "soft fv-mini") : null),
-          el("div", null, el("b", { text: f ? f.label + (sp.part && sp.part !== "full" ? ` (${PART_VI[sp.part]})` : "") : "Xoá chữ hướng dẫn" })),
-          sp.action === "delete" ? el("div", { class: "fsi-quote" }, "Đã xoá: ", el("s", { text: sp.quote }))
-            : el("div", { class: "fsi-val" + (written ? "" : " none"), text: written ? written.trim() : "chưa điền được — thiếu giá trị (quay lại bước 2)" }),
-          srcTxt ? el("div", { class: "muted fv-sub", text: "Nguồn: " + srcTxt }) : null,
-          ...semW.filter((w) => w.spot === sp.id).map((w) => el("div", { class: "fv-warn", text: `AI nghi: ${w.msg}` })));
-        item.addEventListener("click", (ev) => { if (!ev.target.closest("input,button,label")) this._selSpot(sp.id, "list"); });
-        list.append(item);
+      if (accRows.length) {
+        const box = el("div", { class: "fill-grp" }, el("div", { class: "fill-grp-h", text: `Bảng lặp (${accRows.length})` }));
+        for (const sp of accRows) box.append(this._rowItem(sp, ro, built));
+        list.append(box);
       }
+      if (acc.length) {
+        const box = el("div", { class: "fill-grp" }, el("div", { class: "fill-grp-h", text: `Đã điền (${acc.length})` }));
+        for (const sp of acc) box.append(this._doneItem(sp, built, placed, semW, ro));
+        list.append(box);
+      }
+      if (rejected.length) {
+        const box = el("details", { class: "fill-grp" }, el("summary", { class: "fill-grp-h", text: `Đã bỏ (${rejected.length})` }));
+        for (const sp of rejected) {
+          if (sp.kind === "row") { box.append(this._rowItem(sp, ro, built)); continue; }
+          const before = (sp.before || "").slice(-24);
+          const it = el("div", { class: "fsi", dataset: { spot: sp.id } },
+            el("div", { class: "fsi-head" }, el("span", { class: "spot spot-muted fsi-id", text: sp.id }), el("span", { class: "muted", text: sp.para }),
+              el("span", { class: "grow" }),
+              !ro && !lost(sp) ? D.button("Khôi phục", () => this._act(() => TX.fill.setSpot(S, this.fs, sp.id, { status: sp.field || sp.action === "delete" ? "accepted" : "pending" })), "soft fv-mini") : null),
+            el("div", { class: "fsi-quote" }, before.length === 24 ? "…" + before : before, el("mark", { text: sp.quote || "▮" })));
+          box.append(it);
+        }
+        list.append(box);
+      }
+      if ((S.locate_unsure || []).length) {
+        const box = el("details", { class: "fill-grp" }, el("summary", { class: "fill-grp-h", text: `AI không chắc (${S.locate_unsure.length})` }));
+        for (const u of S.locate_unsure) box.append(el("div", { class: "fsi" }, el("span", { class: "muted", text: u.para + " " }), el("mark", { text: u.quote || "▮" }),
+          el("div", { class: "muted", text: u.reason || "" })));
+        list.append(box);
+      }
+      if (!list.childNodes.length) list.append(el("div", { class: "fill-empty muted", text: "Chưa có chỗ điền nào. Bấm \"Tìm bằng AI…\", hoặc bôi chọn chữ trong bản xem trước rồi \"Thêm chỗ điền\"." }));
+
       const nAll = acc.length + accRows.length;
-      const bar = el("div", { class: "fill-toolbar" }, _chip(`${nDone}/${nAll} đã đánh dấu Đúng`, nDone === nAll ? "st-ok" : "st-warn"));
+      const nDone = [...acc, ...accRows].filter((x) => x.reviewed).length;
+      const bar = el("div", { class: "fill-toolbar" }, _chip(`${nDone}/${nAll} Đúng`, nAll && nDone === nAll ? "st-ok" : "st-warn"));
+      if (nPend) bar.append(_chip(`${nPend} cần xử lý`, "st-err"));
       if (!ro) {
+        const ai = this._aiReady();
+        const located = (S.ai_calls || []).some((c) => c.kind === "locate" && c.ok);
+        const fb = D.iconButton("search", located ? "Tìm lại bằng AI…" : "Tìm bằng AI…", () => this._locateDialog(), "soft");
+        fb.disabled = !ai.ok;
+        fb.title = ai.ok ? "Gửi văn bản mẫu ĐÃ CHE (lược mục Bên A) cho AI gắn tag chỗ điền — xem trước trước khi gửi" : ai.why;
+        bar.append(fb);
+        bar.append(D.iconButton("pen", "Thêm chỗ điền từ chữ đang bôi", () => this._addSpotFromSelection(preview, built), "soft"));
         const all = D.button("Xác nhận tất cả", () => this._act(() => {
-          for (const s of acc) if (placed.has(s.id)) s.reviewed = true;
-          for (const s of accRows) s.reviewed = true;
+          for (const x of acc) if (placed.has(x.id)) x.reviewed = true;
+          for (const x of accRows) x.reviewed = true;
           S.decisions.push({ at: new Date().toISOString(), what: "spot.review_all", ref: null, from: null, to: acc.length });
         }), "primary");
-        all.disabled = !this.reviewSeen;
+        all.disabled = !this.reviewSeen || !nAll;
         all.title = "Bật sau khi đã cuộn xem hết danh sách bên phải";
         const seen = () => {
-          if (list.scrollTop + list.clientHeight >= list.scrollHeight - 4) { this.reviewSeen = true; all.disabled = false; }
+          if (list.scrollTop + list.clientHeight >= list.scrollHeight - 4) { this.reviewSeen = true; all.disabled = !nAll; }
         };
         list.addEventListener("scroll", seen);
         requestAnimationFrame(seen);
         bar.append(all);
-        // kiểm ngữ nghĩa (tuỳ chọn) — đặt đầu bước 4 để cảnh báo hiện ngay trên chỗ đang duyệt
-        const ai = this._aiReady();
-        if (ai.ok) {
+        if (nPend) {
+          bar.append(D.button(`Bỏ các chỗ còn chờ (${nPend})`, async () => {
+            if (await D.confirm("Bỏ các chỗ còn chờ?", `${nPend} chỗ chưa điền sẽ được đánh dấu "Bỏ" (không điền).`)) this._act(() => TX.fill.rejectPending(S));
+          }, "soft"));
+        }
+        if (ai.ok && nAll) {
           const sb = D.iconButton("search", S.semantic ? "Kiểm ngữ nghĩa lại…" : "Kiểm ngữ nghĩa bằng AI…", () => this._semanticDialog(), "soft");
           sb.title = "Gửi các câu đã điền ĐÃ CHE + tên trường; AI chỉ cảnh báo (vai trò Bên A/B, chức danh–người…), không sửa gì";
           bar.append(sb);
         }
       }
       if (S.semantic) bar.append(_chip(`AI: ${semW.length} cảnh báo / ${S.semantic.sent} chỗ`, semW.length ? "st-warn" : "st-ok"));
-      bar.append(el("span", { class: "muted fill-legend" }, el("span", { class: "spot spot-green", text: "xanh" }), " điền theo đề xuất · ",
-        el("span", { class: "spot spot-orange", text: "cam" }), " user thêm / sửa tay"));
+      bar.append(el("span", { class: "muted fill-legend" }, el("span", { class: "spot spot-green", text: "xanh" }), " đã điền · ",
+        el("span", { class: "spot spot-orange", text: "cam" }), " user thêm / sửa · ", el("span", { class: "spot spot-red", text: "đỏ" }), " cần xử lý"));
       if (built.missing.length) bar.append(_chip(`${built.missing.length} chỗ thiếu giá trị`, "st-err"));
       this.body.append(bar, el("div", { class: "fill-split" }, preview, list));
       if (this.selSpot) requestAnimationFrame(() => this._selSpot(this.selSpot, "keep"));
@@ -1522,17 +1655,26 @@
       let mem = null;
       try { mem = await TX.fill.remember(S, this.fs, this.doc); } catch (e) { console.warn("Không nhớ được mẫu", e); }
       await this._save();
-      D.toast(`Đã xuất ${res.fileName || name}` + (mem ? ` — đã nhớ cách điền mẫu này (${mem.spots.length} chỗ)` : ""));
+      let lg = "";
+      try { lg = await this._writeLog(); } catch (e) { console.warn("Không ghi được log", e); lg = "không ghi được log: " + D.errText(e); }
+      D.toast(`Đã xuất ${res.fileName || name}` + (mem ? ` — đã nhớ cách điền mẫu này (${mem.spots.length} chỗ)` : "") + `; ${lg}`);
       this._render();
     }
 
-    async _exportLog() {
+    /** Ghi log thẳng vào thư mục log (Cấu hình › Điền mẫu), không hỏi. Chưa chọn thư mục / không ghi được -> tải về. -> câu báo */
+    async _writeLog() {
       const S = this.session;
       const log = await TX.fill.makeLog(S, this.fs, this.doc, this.lastCheck && this.lastCheck.built);
       const name = TX.fill.outName(S.template.name, "json");
-      const res = await TX.app.saveFile(name, "application/json", ".json", "Log điền mẫu", async () => JSON.stringify(log, null, 1));
-      if (res && res.how !== "cancelled") D.toast(`Đã xuất log ${res.fileName || name}`);
+      const text = JSON.stringify(log, null, 1);
+      const r = await TX.fill.writeToLogDir(name, text);
+      if (r.ok) return `log ${name} → thư mục ${r.folder}`;
+      D.downloadBlob(name, new Blob([text], { type: "application/json" }));
+      return r.why === "none" ? `log ${name} → Tải xuống (chưa chọn thư mục log ở Cấu hình)`
+        : `log ${name} → Tải xuống (không ghi được vào thư mục ${r.folder}${r.why === "denied" ? ": chưa cấp quyền" : ""})`;
     }
+
+    async _exportLog() { D.toast("Đã lưu " + await this._writeLog()); }
 
     async _exportReport() {
       const S = this.session, built = this.lastCheck && this.lastCheck.built;
@@ -1542,13 +1684,21 @@
     }
 
     async _newSession() {
-      if (!(await D.confirm("Bắt đầu phiên mới?", "Phiên hiện tại (đã xuất) sẽ được đóng. File đã xuất và log không bị ảnh hưởng."))) return;
+      const msg = this.session.output
+        ? "Phiên hiện tại (đã xuất) sẽ được đóng. File đã xuất và log không bị ảnh hưởng."
+        : "Phiên đang làm CHƯA XUẤT sẽ bị xoá hẳn: file đã nạp, giá trị đã duyệt, chỗ điền. Không hoàn tác được. " +
+          "Cấu hình (Bên B, AI) và mẫu đã nhớ vẫn giữ.";
+      if (!(await D.confirm("Bắt đầu phiên mới?", msg))) return;
       await TX.fill.clearSession();
       this.session = TX.fill.newSession(this.fs && this.fs.id);
+      this.readsOpen = null;
       this.doc = null; this.scan = null; this.gateRes = null; this.lastCheck = null; this.docSrc = null; this.docText = null;
       this.pdfFiles.clear();
+      this.excel = null; this.wb = null; this.prev = null; this.waitDocx = false; this.selSpot = null; this.reviewSeen = false;
       this.step = 0;
+      await this._save();
       this._render();
+      D.toast("Đã bắt đầu phiên mới.");
     }
 
     _scrollToPara(pid) {
@@ -1630,7 +1780,8 @@
       }
       const bx = D.iconButton("download", "Xuất .docx", () => D.guard(bx, "Không xuất được", () => this._exportDocx()), "primary");
       bx.disabled = !canExport;
-      const bl = D.iconButton("file", "Xuất log JSON", () => D.guard(bl, "Không xuất được log", () => this._exportLog()), "soft");
+      const bl = D.iconButton("file", "Lưu lại log JSON", () => D.guard(bl, "Không xuất được log", () => this._exportLog()), "soft");
+      bl.title = "Log tự lưu vào thư mục log (Cấu hình › Điền mẫu) mỗi lần xuất .docx; bấm để lưu thêm bản hiện tại";
       const br = D.iconButton("file", "Báo cáo mapping (.xlsx)", () => D.guard(br, "Không xuất được báo cáo", () => this._exportReport()), "soft");
       br.title = "Excel 1 trang: Chỗ · Đoạn (trích) · Trường · Giá trị · Nguồn · Tin cậy · Trạng thái";
       out.append(el("div", { class: "row fill-export-btns" }, bx, bl, br));
@@ -1682,6 +1833,7 @@
         fillLists: () => this.session.lists.map((l) => ({ field: l.field, n: l.rows ? l.rows.length : 0, dropped: l.dropped_count, error: l.error,
           approved: l.approved, skipped: !!l.skipped, map: l.excel && l.excel.map, header_row: l.excel && l.excel.header_row })),
         fillGo: (i) => this.go(i),
+        fillNewSession: () => this._newSession(),
         fillSetValue: (name, raw) => this._act(() => TX.fill.setValue(this.session, this.fs, name, raw, { pdf: null })),
         fillConfirmValues: () => this._act(() => TX.fill.confirmValues(this.session)),
         fillSkipList: (name) => this._act(() => TX.fill.skipList(this.session, name, true)),

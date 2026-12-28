@@ -199,6 +199,9 @@
         color: "red", status: "pending" };
       if (sp.action === "delete") sp.field = null;
       out.push(sp);
+      // 0. chỗ điền từ tag (TX.fill_tags): lỗi khớp chữ -> đỏ; khớp nới -> vàng
+      if (Array.isArray(raw.flags)) sp.flags.push(...raw.flags.filter((x) => x === "loose"));
+      if (raw.error) { sp.flags.push("not_found"); sp.note = raw.error; if (raw.text) sp.ai_text = raw.text; continue; }
       // 1. mã lạ
       if (uq.unknown.length || ub.unknown.length) { sp.flags.push("not_found"); sp.note = `AI trả mã che không có: ${[...uq.unknown, ...ub.unknown].join(", ")}`; continue; }
       // 2. đoạn

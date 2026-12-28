@@ -21,6 +21,8 @@ Spec: `web/SPEC_DIEN_MAU.md`; task: `specs/001-dien-mau/tasks.md`.
 - Nhớ mẫu (`fill.memory`, LRU 200, có trong sao lưu): khoá = vân tay (sha256 văn bản gắn nhãn đã che lớp 2) + id bộ trường;
   bộ trường đổi `fields` thì không nạp (đổi vùng chụp PDF / quy tắc không ảnh hưởng). Lưu offset; lệch thì tìm lại theo
   quote/before, vẫn qua `validate`.
+- Log: tự ghi vào thư mục chọn ở Cấu hình (`TX.fill.writeToLogDir`, handle `fill.log_dir`), không có hộp lưu; lỗi/không quyền
+  → tải về. Đã bỏ nút "Mở lại từ file log" ở bước 1.
 - `ai.settings` / `ai.usage` / `ai.keys` KHÔNG vào sao lưu (key không bao giờ; chi tiêu/thiết lập theo máy).
 
 ## Thử
@@ -28,3 +30,6 @@ Spec: `web/SPEC_DIEN_MAU.md`; task: `specs/001-dien-mau/tasks.md`.
 - `web/tests/fill_*.test.cjs`, `ai.test.cjs`: adapter thật, mạng giả (`TX.ai._fetch` / `globalThis.fetch`).
 - `ui_shot.py --dist --synthetic 0`: bước 1–5 trên fixture, AI giả (đọc PDF, tìm chỗ, ngữ nghĩa), xuất + nhớ mẫu + báo cáo.
 - Chưa làm được trên máy dev: mở `.docx` xuất ra bằng Word trên Windows 11 (T033), mạng công ty (T047), AI thật (T042/T057).
+
+## Tạm tắt khi phát triển (2026-12-20) — bật lại trước khi phát hành
+- `use_memory: false` và `restore_session: false` trong `DEFAULT_SETTINGS` (`web/src/app/fill_app.js`): mỗi lần mở/tải lại tool là phiên mới, không nạp mẫu đã nhớ. Bật được ở Cấu hình › Điền mẫu.

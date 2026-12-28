@@ -26,8 +26,9 @@
       { description: "Dòng 'Kính gửi'. Chỉ để kiểm chéo với Bên B trong cấu hình, không điền", fill: false }),
     f("qd_dc_so", "Số QĐ điều chỉnh", "text", "pdf", Object.assign({ description: "QĐ điều chỉnh được căn cứ (nếu có)", fill: false }, opt)),
     f("qd_dc_ngay", "Ngày QĐ điều chỉnh", "date", "pdf", Object.assign({ fill: false }, opt)),
-    f("ttk_so", "Số thỏa thuận khung", "text", "pdf"),
-    f("ttk_ngay", "Ngày ký thỏa thuận khung", "date", "pdf", { description: "Ngày thường viết tay" }),
+    // TTK không bắt buộc (không phải hồ sơ nào cũng có file / có số TTK — chốt 2026-12-14)
+    f("ttk_so", "Số thỏa thuận khung", "text", "pdf", opt),
+    f("ttk_ngay", "Ngày ký thỏa thuận khung", "date", "pdf", Object.assign({ description: "Ngày thường viết tay" }, opt)),
 
     // ---- config cố định Bên B (§20.3)
     f("ben_b_ten", "Tên nhà thầu (Bên B)", "text", "saved"),
@@ -39,19 +40,18 @@
     f("ben_b_mst", "Mã số thuế Bên B", "mst", "saved"),
     f("ben_b_dai_dien", "Người đại diện Bên B (họ tên, không kèm Ông/Bà)", "text", "saved"),
     f("ben_b_chuc_vu", "Chức vụ người đại diện Bên B", "text", "saved"),
+    // giấy ủy quyền ký HĐ: thiết lập ở Cấu hình (chốt 2026-12-14), tuỳ chọn
+    f("uq_so", "Số giấy ủy quyền ký hợp đồng", "text", "saved", opt),
+    f("uq_ngay", "Ngày giấy ủy quyền", "date", "saved", opt),
 
     // ---- user nhập (§20.4)
-    f("hd_so", "Số hợp đồng (phần trước \"– QĐ …\")", "text", "user", { description: "Ví dụ 05/ABC 2026" }),
+    f("hd_so", "Số hợp đồng đầy đủ", "text", "user", { description: "Nhập cả số, ví dụ 05/ABC 2026 – QĐ 99" }),
     f("hd_ngay_ky", "Ngày ký hợp đồng", "date", "user"),
     f("hd_hieu_luc", "Ngày hợp đồng có hiệu lực", "date", "user", { suggest: "hd_ngay_ky" }),
     f("thoi_han_thanh_toan", "Thời hạn thanh toán", "text", "user", { description: "Ví dụ 90 ngày. Điền ở Điều 5 mục 3 và ĐKC 15.1" }),
     f("thoi_gian_thang", "Thời gian thực hiện hợp đồng (tháng)", "number", "user", { description: "Thư chấp thuận ghi tối đa 36 tháng" }),
-    f("uq_so", "Số giấy ủy quyền ký hợp đồng", "text", "user", opt),
-    f("uq_ngay", "Ngày giấy ủy quyền", "date", "user", opt),
-    f("ma_kcb", "Mã KCB của Bên A (để lọc Excel)", "text", "user", Object.assign({ fill: false }, opt)),
 
     // ---- suy ra (§20.5)
-    f("hd_so_day_du", "Số hợp đồng đầy đủ", "text", "derived", { derive: 'concat(hd_so, " – QĐ ", qd_so)' }),
     f("hd_tu_ngay", "Hợp đồng từ ngày", "date", "derived", { derive: "concat(hd_ngay_ky)" }),
     f("hd_den_ngay", "Hợp đồng đến ngày", "date", "derived", { derive: "end_date(hd_ngay_ky, thoi_gian_thang)" }),
     f("gia_hd", "Giá hợp đồng (VNĐ) — dùng part 'words' cho bằng chữ", "money", "derived", { derive: "sum(ds_thuoc.thanh_tien)" }),
@@ -77,8 +77,8 @@
         f("co_so_y_te", "Tên cơ sở y tế", "text", "excel", { hints: ["Đơn vị dự trù sau rà soát › Tên cơ sở y tế", "Tên cơ sở y tế"], fill: false }),
         f("ma_kcb", "Mã KCB", "text", "excel", { hints: ["Đơn vị dự trù sau rà soát › Mã KCB", "Mã KCB"], required: false, fill: false }),
       ],
-      // lọc mặc định: dòng của Bên A theo Mã KCB (trường user `ma_kcb`, bước 2) — spec §20.8
-      excel: { filters: [{ col: "ma_kcb", op: "=", value: "{{ma_kcb}}" }] },
+      // không lọc mặc định (bỏ trường nhập tay ma_kcb, 2026-12-14): lọc theo Mã KCB thêm ở khung Excel bước 2 — được nhớ lại
+      excel: { filters: [] },
     }),
   ];
 
@@ -97,7 +97,7 @@
     { id: "thoa_thuan_khung", label: "Thỏa thuận khung", pages: [1],
       region: { y0: 0.02, y1: 0.32, x0: 0.08, x1: 0.93 },
       keys: { ttk_so: "so", ttk_ngay: "ngay", goi_thau_so: "goi", ma_hieu: "mh", tct_so: "tct" },
-      required: ["ttk_so", "ttk_ngay", "goi_thau_so", "ma_hieu"], hand: ["ttk_ngay"],
+      required: [], hand: ["ttk_ngay"],                                   // file TTK có thể thiếu thông tin: đọc được gì dùng nấy
       name_hints: ["ttk", "thoa thuan khung"] },
   ];
 
@@ -106,7 +106,7 @@
     { id: "R1", text: "Chữ trong ngoặc tròn/vuông mang ý hướng dẫn điền là chỗ cần điền." },
     { id: "R2", text: "Chữ tô vàng là chỗ cần thay." },
     { id: "R3", text: "Chuỗi dấu chấm / gạch dưới sau một nhãn là chỗ cần điền." },
-    { id: "R4", text: "Thông tin trong mục BÊN A lấy dữ liệu bên A, không lẫn sang bên B." },
+    { id: "R4", text: "Mục BÊN A (bên mua) giữ nguyên, không điền; trường Bên B chỉ điền vào mục BÊN B." },
     { id: "R5", text: "Không đụng vào chú thích (1), (2) và mục lục." },
     { id: "R6", text: "Giá trị CŨ đã điền sẵn trong mẫu (số/ngày quyết định, mã hiệu, số hợp đồng, ngày hiệu lực…) mà ứng với một trường cũng là chỗ cần thay." },
     { id: "R7", text: "Nhãn kết thúc bằng ':' mà sau đó trống là chỗ cần điền (chèn sau nhãn); chữ hướng dẫn trong [...] thì xoá." },

@@ -13,6 +13,7 @@
   const BASIS_AS_STATED = "as_stated", BASIS_BASE = "base", BASIS_SALT = "salt";
 
   const nz = (v) => (v === undefined ? null : v);
+  const FORM_NEUTRAL = 2;   // = 2 trường × 1 (chưa biết)
 
   /** format(d.normalize(), "f") của Python */
   function dec_str(d) {
@@ -100,6 +101,11 @@
       // models.py: tóm tắt ưu tiên (hoạt chất trước, hàm lượng sau)
       this.name_note = o.name_note ?? "";
       this.amount_note = o.amount_note ?? "";
+      // CHỈ BẢN WEB (2026-12-28): đường dùng / dạng bào chế của master + hạng so với input.
+      // Chỉ dùng phân thứ hạng khi trùng hoạt chất + hàm lượng (cùng điểm). 2 = trung tính (input không có).
+      this.dosage_form = nz(o.dosage_form);
+      this.route = nz(o.route);
+      this.form_rank = o.form_rank ?? FORM_NEUTRAL;
     }
   }
 
@@ -142,8 +148,8 @@
     // models.py: tie_group — ứng viên hoà tuyệt đối với ứng viên đầu (cùng xếp hạng + cùng nhận xét HC/HL)
     tie_group() {
       if (!this.candidates.length) return [];
-      const key = (c) => JSON.stringify([c.score, c.needs_review, c.check_notes.length > 0, c.eq_rank, c.pack_rank,
-        c.name_note, c.amount_note]);
+      const key = (c) => JSON.stringify([c.score, c.needs_review, c.check_notes.length > 0, c.form_rank ?? FORM_NEUTRAL,
+        c.eq_rank, c.pack_rank, c.name_note, c.amount_note]);
       const k0 = key(this.candidates[0]);
       const tied = this.candidates.filter((c) => key(c) === k0);
       return tied.length > 1 ? tied : [];
@@ -260,6 +266,7 @@
   }
 
   TX.models = {
+    FORM_NEUTRAL,
     TIER_SIMPLE, TIER_SALT, TIER_MULTI, TIER_FREEFORM, TIER_EMPTY,
     ST_MATCH, ST_REVIEW, ST_NO_MATCH, ST_ERROR, ST_FOUND, ST_INCOMPLETE,
     BASIS_AS_STATED, BASIS_BASE, BASIS_SALT,

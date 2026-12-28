@@ -11,7 +11,7 @@ const PY = path.join(ROOT, ".venv", "bin", "python");
 
 let _TX = null;
 function loadTX() {
-  if (!_TX) _TX = require("./load.cjs")({ groups: ["core", "app"], verbose: false });
+  if (!_TX) _TX = require("./load.cjs")({ groups: ["core", "app"], verbose: false, seed: "golden" });
   return _TX;
 }
 

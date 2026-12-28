@@ -3,7 +3,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const TX = require("./load.cjs")({ groups: ["core", "app"], verbose: false });
+const TX = require("./load.cjs")({ groups: ["core", "app"], verbose: false, seed: "golden" });
 
 function tplBuf() {
   const b = Buffer.from(globalThis.TX_EXPORT_TEMPLATE.b64, "base64");
@@ -24,7 +24,9 @@ test("export theo mẫu: chỉ dòng Khớp (tự khớp + người dùng xác n
   assert.strictEqual(run.results.length, 3, "dòng chỉ có STT không thành dòng đối chiếu");
   const [ator, amlo, acet] = run.results;
   assert.strictEqual(ator.status, "MATCH");
-  assert.strictEqual(amlo.status, "FOUND_NAME");
+  // bản web: tên khớp, hàm lượng khác -> tự loại (Không khớp); người dùng vẫn Xác nhận tay được
+  assert.strictEqual(amlo.status, "NO_MATCH");
+  assert.strictEqual(amlo.decided_by, "strength_diff");
   assert.strictEqual(acet.status, "NO_MATCH");
   let rows = TX.app.matchExportRows(run.results);
   assert.strictEqual(rows.length, 1, "chưa xác nhận thì chỉ có dòng tự khớp");
@@ -81,6 +83,7 @@ test("export theo mẫu: dòng có nhiều sản phẩm trùng -> cùng 1 ô, m�
 
 test("xác nhận nhiều sản phẩm điểm 1.00 -> ghi chú + export cùng 1 ô", async () => {
   await TX.app.init({ storage: "memory", force: true });
+  await TX.app.saveSettings({ reviewDuplicateRows: true });   // như Python: 2 dòng trùng sản phẩm -> Cần duyệt
   const aoa = [["STT", "Tên hoạt chất", "Nồng độ/hàm lượng"], [1, "Rivaroxaban", "15 mg"], [2, "Rivaroxaban", "15mg"]];
   const x = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(x, XLSX.utils.aoa_to_sheet(aoa), "Data");

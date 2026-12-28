@@ -71,7 +71,7 @@ test("readImage: gọi TX.ai (fetch giả), ghi ai_calls; log không chứa ản
   TX.ai._fetch = async (url, init) => {
     body = JSON.parse(init.body);
     return new Response(JSON.stringify({ id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: "end_turn",
-      content: [{ type: "text", text: '{"so":"99","kh":"QĐ-ABC","ngay":"29/10/2026","goi":"1","mh":"ABC.26.01","?":[]}' }],
+      content: [{ type: "text", text: '{"a1":{"so":"99","kh":"QĐ-ABC","ngay":"29/10/2026","goi":"1","mh":"ABC.26.01","?":[]}}' }],
       usage: { input_tokens: 600, output_tokens: 45 } }), { status: 200, headers: { "content-type": "application/json" } });
   };
   try {
@@ -81,8 +81,9 @@ test("readImage: gọi TX.ai (fetch giả), ghi ai_calls; log không chứa ản
     const r = await F.readImage(s, FS(), rec, { mime: "image/jpeg", base64: "QUJD", w: 900, h: 418, bytes: 3 });
     assert.strictEqual(r.ok, true);
     assert.strictEqual(body.max_tokens, 200);
-    assert.strictEqual(body.messages[0].content[0].source.data, "QUJD");
-    assert.deepStrictEqual(Object.keys(body.output_config.format.schema.properties), ["so", "kh", "ngay", "goi", "mh", "?"]);
+    assert.match(body.messages[0].content[0].text, /^Ảnh a1 — /);
+    assert.strictEqual(body.messages[0].content[1].source.data, "QUJD");
+    assert.deepStrictEqual(Object.keys(body.output_config.format.schema.properties.a1.properties), ["so", "kh", "ngay", "goi", "mh", "?"]);
     assert.strictEqual(s.ai_calls.length, 1);
     assert.strictEqual(s.ai_calls[0].ok, true);
     assert.strictEqual(s.values.qd_so.ai_call, "c1");
@@ -97,5 +98,44 @@ test("readImage: gọi TX.ai (fetch giả), ghi ai_calls; log không chứa ản
     await TX.ai.saveSettings({ enabled: false });
     await assert.rejects(F.readImage(s, FS(), rec, { mime: "image/jpeg", base64: "QUJD", w: 900, h: 418 }), (e) => e.code === "disabled");
     assert.strictEqual(s.ai_calls[1].ok, false);
+  } finally { TX.ai._fetch = undefined; await TX.ai.setKey("claude", ""); }
+});
+
+test("readImages: nhiều PDF gom 1 lần gọi; kết quả tách đúng từng ảnh; không gửi tên file", async () => {
+  await TX.store.open({ prefer: "memory" });
+  await TX.ai.saveSettings({ enabled: true, provider: "claude", fallback: null, daily_usd: 5 });
+  await TX.ai.setKey("claude", "sk-test");
+  const bodies = [];
+  TX.ai._fetch = async (url, init) => {
+    bodies.push(JSON.parse(init.body));
+    const out = { a1: { so: "99", kh: "QĐ-ABC", ngay: "29/10/2026", goi: "1", mh: "ABC.26.01", "?": [] },
+      a2: { so: "1234", kh: "ABC-NVD", ngay: "04/11/2026", nt: "Công ty X", qd: "99", qdn: "29/10/2026", dc: null, dcn: null, goi: "1", mh: "ABC.26.01", "?": [] } };
+    return new Response(JSON.stringify({ id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify(out) }], usage: { input_tokens: 1200, output_tokens: 90 } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const s = F.newSession("hd_thuoc_ttms");
+    const q = { ...QD }, c = { ...CV };
+    s.pdfs.push(q, c);
+    const img = (b) => ({ mime: "image/jpeg", base64: b, w: 900, h: 420 });
+    const rs = await F.readImages(s, FS(), [{ rec: q, image: img("QQ") }, { rec: c, image: img("CC") }]);
+    assert.deepStrictEqual(rs.map((r) => r.ok), [true, true]);
+    assert.strictEqual(bodies.length, 1, "1 lần gọi");
+    const b = bodies[0];
+    assert.strictEqual(b.max_tokens, 400);
+    const parts = b.messages[0].content;
+    assert.deepStrictEqual(parts.map((p) => p.type), ["text", "image", "text", "image"]);
+    assert.deepStrictEqual([parts[1].source.data, parts[3].source.data], ["QQ", "CC"]);
+    assert.ok(!JSON.stringify(b).includes(QD.name) && !JSON.stringify(b).includes(CV.name), "không gửi tên file");
+    assert.deepStrictEqual(Object.keys(b.output_config.format.schema.properties), ["a1", "a2"]);
+    assert.strictEqual(s.ai_calls.length, 1);
+    assert.deepStrictEqual(s.ai_calls[0].pdfs, [QD.name, CV.name]);
+    assert.strictEqual(s.values.qd_so.value, "99");
+    assert.strictEqual(s.values.tct_so.value, "1234");
+    assert.ok(q.sent && c.sent && q.read.ok && c.read.ok);
+    // lỗi AI -> mọi PDF ghi lỗi
+    await TX.ai.saveSettings({ enabled: false });
+    await assert.rejects(F.readImages(s, FS(), [{ rec: q, image: img("QQ") }, { rec: c, image: img("CC") }]));
+    assert.ok(!q.read.ok && !c.read.ok);
   } finally { TX.ai._fetch = undefined; await TX.ai.setKey("claude", ""); }
 });

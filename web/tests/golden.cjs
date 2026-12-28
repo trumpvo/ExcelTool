@@ -109,7 +109,8 @@ function need(...names) {
 
 // ---------------------------------------------------------------- dữ liệu chung
 function seedData() {
-  const f = path.join(WEB, "data", "seed.js");
+  // master 748 sp của Python (data/seed.js của bản web đã đổi sang 68 sp "Full thầu" từ 2026-12-28)
+  const f = path.join(WEB, "tests", "fixtures", "seed_golden.js");
   const src = fs.readFileSync(f, "utf8");
   const g = {};
   new Function("globalThis", src)(g);

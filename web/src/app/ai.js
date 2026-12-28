@@ -113,10 +113,10 @@
     const s = settings();
     return [s.provider, s.fallback].filter((p, i, a) => p && adapters[p] && a.indexOf(p) === i && hasKey(p));
   }
-  function _errOf(adapter, e, timedOut) {
+  function _errOf(adapter, e, timedOut, model) {
     if (e instanceof AIError) return e;
     if (timedOut) return new AIError("network", "AI không trả lời trong 60 s.");
-    const m = (adapter && adapter.error(e)) || { code: "other" };
+    const m = (adapter && adapter.error(e, model)) || { code: "other" };
     return new AIError(m.code, m.message_vi || CODES_VI[m.code], { status: e && e.status });
   }
   async function _once(adapter, req, outerSignal) {
@@ -129,7 +129,7 @@
       return await adapter.json({ ...req, signal: ctl.signal });
     } catch (e) {
       if (outerSignal && outerSignal.aborted) throw new AIError("other", "Đã huỷ.", { aborted: true });
-      throw _errOf(adapter, e, timedOut);
+      throw _errOf(adapter, e, timedOut, req.model);
     } finally {
       TX.ai._clearTimeout(t);
       if (outerSignal) outerSignal.removeEventListener("abort", onAbort);
@@ -150,7 +150,7 @@
     let last = null;
     for (const pid of providers) {
       const adapter = adapters[pid], model = s.models[pid] || adapter.defaultModel;
-      if (!model) { last = new AIError("other", `Chưa chọn model cho ${adapter.label}.`); tries.push({ provider: pid, code: "other" }); continue; }
+      if (!model) { last = new AIError("other", `Chưa chọn model cho ${adapter.label} (Cấu hình › AI: bấm "Tải danh sách model", chọn, Lưu).`); tries.push({ provider: pid, code: "other" }); continue; }
       let badLeft = 1, retry = 0;
       for (;;) {
         const est = estimate({ model, ...(payload.estimate || {}) });
@@ -186,10 +186,12 @@
     if (!a) throw new AIError("other", "Không có nhà cung cấp này.");
     if (!hasKey(provider)) throw new AIError("no_key");
     const t0 = TX.ai._now().getTime();
+    const m = model || settings().models[provider] || a.defaultModel;
+    if (!m) return { ok: false, ms: 0, code: "other", error: `Chưa có tên model cho ${a.label} — bấm "Tải danh sách model" rồi chọn.` };
     try {
-      const r = await a.test(_key(provider), model || settings().models[provider] || a.defaultModel);
+      const r = await a.test(_key(provider), m);
       return { ok: true, ms: TX.ai._now().getTime() - t0, model: r && r.model };
-    } catch (e) { const er = _errOf(a, e, false); return { ok: false, ms: TX.ai._now().getTime() - t0, code: er.code, error: er.message }; }
+    } catch (e) { const er = _errOf(a, e, false, m); return { ok: false, ms: TX.ai._now().getTime() - t0, code: er.code, error: er.message }; }
   }
   async function listModels(provider) {
     const a = adapters[provider];

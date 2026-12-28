@@ -21,6 +21,11 @@
     lastInput: { sheet: "", columnMap: { ActiveIngredient: "", Strength: "" }, startRow: 2, sttColumn: "" },
     thMatch: 0.97,                   // Settings.threshold_match
     thReview: 0.80,                  // Settings.threshold_review
+    // CHỈ BẢN WEB (người dùng chốt 2026-12-28): tên khớp nhưng hàm lượng khác -> tự loại (Không khớp). false = như Python
+    rejectStrengthDiff: true,
+    // CHỈ BẢN WEB (người dùng chốt 2026-12-28): nhiều dòng (các lô cùng thuốc) tự khớp CÙNG 1 sản phẩm -> vẫn Khớp,
+    // chỉ ghi chú. true = như Python (cả nhóm Cần duyệt)
+    reviewDuplicateRows: false,
   };
 
   // ---------------------------------------------------------------- trạng thái
@@ -169,9 +174,25 @@
     };
   }
 
+  /** Bản dựng có master gốc MỚI hơn bản đã áp trên máy (seed.version tăng) -> thay danh sách sản phẩm bằng master gốc mới.
+   *  Giữ alias, rule đặc thù, cấu hình, lịch sử chạy. Ghi 1 dòng lịch sử nạp. (2026-12-28: master 68 sản phẩm "Full thầu") */
+  async function _upgrade_seed() {
+    const sd = seed();
+    if (!sd || !(sd.version > 1)) return;
+    const have = TX.store.get("seed_version", 1);
+    if (have >= sd.version) return;
+    const d = _seed_data();
+    const log = TX.store.get("import_log", []);
+    const counters = Object.assign({ import_id: 0, run_id: 0 }, TX.store.get("counters", {}));
+    counters.import_id = (counters.import_id || 0) + 1;
+    if (d.import_log.length) log.push(Object.assign({}, d.import_log[0], { ImportId: counters.import_id, Notes: { seed_upgrade: [have, sd.version] } }));
+    while (log.length > 50) log.shift();
+    await TX.store.setMany({ products: d.products, import_log: log, import_rejects: [], counters, seed_version: sd.version });
+  }
+
   async function _apply_seed() {
     const d = _seed_data();
-    await TX.store.setMany(d);
+    await TX.store.setMany(Object.assign({}, d, { seed_version: (seed() && seed().version) || 1 }));
     if ((S.counters.import_id || 0) < d.import_log.length) {
       S.counters.import_id = d.import_log.length;
       await TX.store.set("counters", S.counters);
@@ -184,6 +205,7 @@
       const t0 = perf();
       const storage = await TX.store.open({ prefer: opts.storage });
       if (!TX.store.has("products")) await _apply_seed();
+      else await _upgrade_seed();
       _load_from_store();
       try { _validate_rules(S.rules); }
       catch (e) {                                    // rules đã lưu hỏng -> dùng bản gốc, không để app chết
@@ -241,6 +263,23 @@
   const guessColumns = (wb, sheet, headerRow = 1) => {
     const g = Object.assign({}, TX.excel_reader.guess_columns(wb, sheet, headerRow));
     g.STT = null;
+    // CHỈ BẢN WEB: đoán thêm cột Dạng bào chế / Đường dùng (không đụng excel_reader.guess_columns — giữ khớp Python)
+    g.DosageForm = null; g.Route = null;
+    try {
+      const pk = TX.excel_reader.peek(wb, sheet, Math.max(headerRow, 5), 52);
+      const fk = (v) => TX.normalize.strip_accents(py.strip(String(v || ""))).toLowerCase();
+      for (const row of pk.rows) {
+        row.forEach((v, i) => {
+          const t = fk(v);
+          if (!g.DosageForm && /dang bao che|dosage form/.test(t)) g.DosageForm = pk.headers[i];
+          if (!g.Route && /duong dung|route of admin/.test(t)) g.Route = pk.headers[i];
+        });
+      }
+    } catch (_e) { /* để người dùng chọn */ }
+    // CHỈ BẢN WEB: dòng dữ liệu đầu tiên = ngay dưới dòng tiêu đề
+    g.DataRow = null;
+    try { if (g.ActiveIngredient) { const hr = _headerRow(wb, sheet, g.ActiveIngredient); if (hr) g.DataRow = hr + 1; } }
+    catch (_e) { /* để người dùng nhập */ }
     try {
       const pk = TX.excel_reader.peek(wb, sheet, Math.max(headerRow, 5), 52);
       for (const row of pk.rows) {
@@ -250,6 +289,35 @@
     } catch (_e) { /* không đoán được thì để người dùng chọn */ }
     return g;
   };
+
+  /** CHỈ BẢN WEB: dòng tiêu đề chứa ô "hoạt chất" ở cột đã đoán (lấy dòng tiêu đề CUỐI nếu có 2 dòng liền, vd VN + EN). */
+  function _headerRow(wb, sheet, aiCol) {
+    const R = TX.excel_reader;
+    const ci = R.column_index_from_string(aiCol);
+    const HINT = /hoat chat|active ingredient|ingredient|duoc chat|thanh phan/;
+    let hr = null;
+    for (const row of R.sheet_rows(wb, sheet, { min_row: 1, max_row: 12 })) {
+      const c = row[ci - 1];
+      if (!c) continue;
+      const t = TX.normalize.strip_accents(String(c.v ?? "")).toLowerCase();
+      if (HINT.test(t)) { if (hr === null || c.row === hr + 1) hr = c.row; }
+      else if (hr !== null) break;
+    }
+    return hr;
+  }
+  /** CHỈ BẢN WEB: sheet nên mở mặc định = sheet ĐẦU TIÊN có cả cột hoạt chất lẫn hàm lượng
+   *  (file thầu thường có sheet "bảo đảm dự thầu" chỉ có tên hoạt chất đứng trước). */
+  function bestSheet(wb) {
+    const sheets = (wb && wb.sheets) || [];
+    let aiOnly = null;
+    for (const sh of sheets) {
+      let g;
+      try { g = TX.excel_reader.guess_columns(wb, sh); } catch (_e) { continue; }
+      if (g.ActiveIngredient && g.Strength) return sh;
+      if (g.ActiveIngredient && aiOnly === null) aiOnly = sh;
+    }
+    return aiOnly || sheets[0] || null;
+  }
 
   // ---------------------------------------------------------------- đối chiếu
   async function runCompare(params, onProgress) {
@@ -266,7 +334,9 @@
     const out = await TX.pipeline.run_compare({
       wb, sheet, column_map: columnMap, start_row: startRow, index: S.index,
       th_match: S.settings.thMatch, th_review: S.settings.thReview, progress: onProgress,
+      mark_duplicates: S.settings.reviewDuplicateRows === true,
     });
+    if (S.settings.rejectStrengthDiff !== false) TX.matcher.reject_strength_diff(out.results);   // CHỈ BẢN WEB
     // Cột STT đọc RIÊNG (không đưa vào column_map của pipeline): dòng chỉ có STT mà không có hoạt chất/hàm lượng
     // (tiêu đề nhóm…) không được thành dòng đối chiếu.
     const sttColumn = (params && params.sttColumn) || "";
@@ -322,7 +392,9 @@
   }
   function rematch(results) {
     _need();
-    const out = TX.alias_store.rematch(S.index, results, S.settings.thMatch, S.settings.thReview);
+    const out = TX.alias_store.rematch(S.index, results, S.settings.thMatch, S.settings.thReview,
+      { mark_duplicates: S.settings.reviewDuplicateRows === true });
+    if (S.settings.rejectStrengthDiff !== false) TX.matcher.reject_strength_diff(out);   // CHỈ BẢN WEB: như runCompare
     out.forEach((n, i) => { if (results[i] && results[i].input_stt !== undefined) n.input_stt = results[i].input_stt; });
     return out;
   }
@@ -393,7 +465,8 @@
     const def = masterDefaults();
     const sheet = opts.sheet || def.sheet;
     const startRow = Number(opts.startRow) || def.startRow;
-    const columnMap = opts.columnMap || def.columnMap;
+    // cột để trống (Dạng bào chế / Đường dùng là tuỳ chọn) -> không đọc
+    const columnMap = Object.fromEntries(Object.entries(opts.columnMap || def.columnMap).filter(([, v]) => v));
     const cb = (p, d, t) => { if (typeof onProgress === "function") onProgress(p, d, t); };
     const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -412,8 +485,11 @@
     // ĐỒNG BỘ TẠI CHỖ như SQLite (thứ tự = rowid): mã còn trong file giữ vị trí cũ và được cập nhật,
     // mã mới thêm cuối theo thứ tự file, mã không còn bị xoá.
     const fresh = new Map(rows.map((r) => [r.ProductCode, r]));
-    const mk = (r) => ({ ProductCode: r.ProductCode, ProductName: r.ProductName ?? null,
-      ActiveIngredient: r.ActiveIngredient ?? null, Strength: r.Strength ?? null, SourceRow: r.SourceRow });
+    const mk = (r) => Object.assign({ ProductCode: r.ProductCode, ProductName: r.ProductName ?? null,
+      ActiveIngredient: r.ActiveIngredient ?? null, Strength: r.Strength ?? null },
+      // CHỈ BẢN WEB: Dạng bào chế / Đường dùng (chỉ khi có chọn cột)
+      columnMap.DosageForm ? { DosageForm: r.DosageForm ?? null } : {}, columnMap.Route ? { Route: r.Route ?? null } : {},
+      { SourceRow: r.SourceRow });
     const next = [];
     const kept = new Set();
     for (const p of S.products) {
@@ -445,7 +521,7 @@
    *  Làm sạch khoảng trắng như khi nạp file (master_importer.clean); ProductName bắt buộc (MASTER_REQUIRED).
    *  Sau đó chuẩn hoá lại master (bóc tách lại) + dựng lại index; lỗi thì trả master về như cũ.
    *  -> { updated, edits:[{ProductCode, field, before, after}], normalize } */
-  const EDITABLE_FIELDS = ["ProductName", "ActiveIngredient", "Strength"];
+  const EDITABLE_FIELDS = ["ProductName", "ActiveIngredient", "Strength", "DosageForm", "Route"];
   async function updateProducts(changes) {
     await init();
     const byCode = new Map(S.products.map((p, i) => [p.ProductCode, i]));
@@ -504,7 +580,8 @@
     hits.sort((a, b) => (a[0].SourceRow - b[0].SourceRow) || (a[1] - b[1]));
     return hits.slice(0, limit).map(([p]) => ({
       ProductCode: p.ProductCode, ProductName: p.ProductName, ActiveIngredient: p.ActiveIngredient ?? null,
-      Strength: p.Strength ?? null, Parsed: L.parsed.has(p.ProductCode) ? L.parsed.get(p.ProductCode) : null,
+      Strength: p.Strength ?? null, DosageForm: p.DosageForm ?? null, Route: p.Route ?? null,
+      Parsed: L.parsed.has(p.ProductCode) ? L.parsed.get(p.ProductCode) : null,
       Status: L.status.has(p.ProductCode) ? L.status.get(p.ProductCode) : null,
       IsSpecial: L.special.has(p.ProductCode),
     }));
@@ -605,7 +682,7 @@
     S.importLog = d.import_log; S.rejects = [];
     S.tables = null;
     _renormalize();
-    await TX.store.setMany(d);
+    await TX.store.setMany(Object.assign({}, d, { seed_version: (seed() && seed().version) || 1 }));
     return { productCount: S.products.length, importInfo: _import_info(), health: masterHealth() };
   }
 
@@ -616,7 +693,7 @@
 
   TX.app = {
     init, info,
-    openWorkbook, peek, guessColumns,
+    openWorkbook, peek, guessColumns, bestSheet,
     runCompare, decide, aliasPairsOf, approveAliases, rematch,
     defaultOutName, exportPlain, exportWithTemplate, exportMatchTemplate, matchExportRows,
     openMasterWorkbook, masterDefaults, importMaster, masterHealth, searchMaster, lastImportRejects, updateProducts,

@@ -67,11 +67,14 @@
   // matcher.py: MasterEntry
   /** Một dòng master đã parse sẵn. */
   class MasterEntry {
-    constructor({ product_code, product_name, active_ingredient = null, strength = null, parsed, name_keys }) {
+    constructor({ product_code, product_name, active_ingredient = null, strength = null, parsed, name_keys,
+      dosage_form = null, route = null }) {
       this.product_code = product_code;
       this.product_name = product_name;
       this.active_ingredient = active_ingredient;
       this.strength = strength;
+      this.dosage_form = dosage_form;      // CHỈ BẢN WEB: cột Dạng bào chế / Đường dùng của master
+      this.route = route;
       this.parsed = parsed;
       this.name_keys = name_keys;          // norm_key của từng tên thành phần
     }
@@ -130,6 +133,7 @@
         entries.push(new MasterEntry({
           product_code: r.ProductCode, product_name: r.ProductName,
           active_ingredient: r.ActiveIngredient ?? null, strength: r.Strength ?? null,
+          dosage_form: r.DosageForm ?? null, route: r.Route ?? null,
           parsed: p, name_keys: p.ingredients.map((i_) => norm_key(i_.name)),
         }));
       }
@@ -176,6 +180,7 @@
         entries.push(new MasterEntry({
           product_code: r.ProductCode, product_name: r.ProductName,
           active_ingredient: ai, strength: st,
+          dosage_form: r.DosageForm ?? null, route: r.Route ?? null,
           parsed: p, name_keys: p.ingredients.map((i_) => norm_key(i_.name)),
         }));
       });
@@ -369,6 +374,22 @@
     return N().amounts_equal(pa, ua, pb, ub) ? 2 : 0;
   }
 
+  // CHỈ BẢN WEB (người dùng chốt 2026-12-28): trùng hoạt chất + hàm lượng -> so tiếp Đường dùng, Dạng bào chế.
+  // Mỗi trường: 3 giống hệt · 2 cái này chứa cái kia (vd "Tiêm" ~ "Tiêm bắp") · 1 chưa biết (một bên trống) · 0 khác.
+  const _form_key = (s) => N().strip_accents(String(s || "")).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  function _form_field_rank(a, b) {
+    const x = _form_key(a), y = _form_key(b);
+    if (!x || !y) return 1;
+    if (x === y) return 3;
+    return (` ${x} `.includes(` ${y} `) || ` ${y} `.includes(` ${x} `)) ? 2 : 0;
+  }
+  /** Hạng đường dùng + dạng bào chế (0..6; 2 = trung tính khi input không có 2 cột này). */
+  function form_rank(row, entry) {
+    const ex = (row && row.extra) || {};
+    return _form_field_rank(ex.route, entry.route) + _form_field_rank(ex.dosage_form, entry.dosage_form);
+  }
+  const FORM_TIE_NOTE = "trùng hoạt chất + hàm lượng — đã chọn theo đường dùng / dạng bào chế";
+
   // matcher.py: score_pair
   /** Chấm điểm 1 cặp. score_detail tách theo trường để soi được. */
   function score_pair(row, entry, alias) {
@@ -376,6 +397,7 @@
     const cand = new M.Candidate({
       product_code: entry.product_code, product_name: entry.product_name,
       active_ingredient: entry.active_ingredient, strength: entry.strength,
+      dosage_form: entry.dosage_form ?? null, route: entry.route ?? null, form_rank: form_rank(row, entry),
     });
     const mine = row.ingredients, theirs = entry.parsed.ingredients;
 
@@ -593,6 +615,27 @@
     return n;
   }
 
+  // CHỈ BẢN WEB (người dùng chốt 2026-12-28): "Tìm thấy tên" mà MỌI sản phẩm tìm thấy đều KHÁC HÀM LƯỢNG
+  // (tên khớp / chỉ khác muối, nhưng hàm lượng khác) -> tự LOẠI (Không khớp), không bắt duyệt tay.
+  // Còn sản phẩm "chỉ khác dạng muối, hàm lượng KHỚP" thì giữ Cần duyệt như cũ. Chạy SAU match_row (golden không đổi).
+  const R_STRENGTH_REJECT = "HÀM LƯỢNG KHÁC — tự loại";
+  function reject_strength_diff(results) {
+    let n = 0;
+    for (const r of results) {
+      if (r.status !== M.ST_FOUND || r.review_decision) continue;
+      const near = r.candidates.filter((c) => c.found_kind);
+      if (!near.length || near.some((c) => c.found_kind === "SALT_ONLY")) continue;
+      r.status = M.ST_NO_MATCH;
+      r.decided_by = "strength_diff";
+      const list = near.slice(0, 3).map((c) => `${c.product_code} (${c.strength || "—"})`).join(", ");
+      r.warnings = r.warnings.filter((w) => !w.startsWith("TÌM THẤY TÊN"));
+      r.warnings.unshift(`${R_STRENGTH_REJECT}: tên có trong master (${near.length} sản phẩm) nhưng hàm lượng khác input — ${list}` +
+        (near.length > 3 ? ", …" : ""));
+      n++;
+    }
+    return n;
+  }
+
   function match_row(row, index, th_match, th_review, top_n = 5) {
     const res = new M.MatchResult({ row_id: row.row_id, source_row: row.source_row, parsed: row });
     res.warnings = [...row.warnings];
@@ -612,7 +655,8 @@
     const spec_msg = new Map(specials.map(([c, m]) => [c.product_code, m]));
     for (const [c] of specials) cands.push(c);
     // tiên quyết -> điểm; ưu tiên 1 -> mốc quy đổi; ưu tiên 2 -> quy cách; hoà tuyệt đối -> mã SP tăng dần
-    const key = (c) => [-c.score, c.needs_review, c.check_notes.length > 0, -c.eq_rank, -c.pack_rank, c.product_code];
+    // CHỈ BẢN WEB: cùng điểm (trùng hoạt chất + hàm lượng) -> đường dùng / dạng bào chế trước mốc quy đổi, quy cách
+    const key = (c) => [-c.score, c.needs_review, c.check_notes.length > 0, -c.form_rank, -c.eq_rank, -c.pack_rank, c.product_code];
     const keyed = cands.map((c) => [key(c), c]);
     keyed.sort((x, y) => _cmp_tuple(x[0], y[0]));
     for (let i = 0; i < keyed.length; i++) cands[i] = keyed[i][1];
@@ -648,6 +692,14 @@
 
     const best = cands[0];
     res.score = best.score;
+    // CHỈ BẢN WEB: có sản phẩm trùng hoạt chất + hàm lượng bị xếp sau NHỜ đường dùng / dạng bào chế -> ghi rõ
+    const outranked = cands.slice(1).filter((c) => c.score === best.score && c.needs_review === best.needs_review
+      && (c.check_notes.length > 0) === (best.check_notes.length > 0) && c.form_rank < best.form_rank);
+    if (outranked.length) {
+      best.reasons.push(FORM_TIE_NOTE);
+      res.warnings.push(`Có ${outranked.length + 1} sản phẩm ${FORM_TIE_NOTE}: ${best.product_code}` +
+        ` (${[best.route, best.dosage_form].filter(Boolean).join(" · ") || "—"})`);
+    }
     if (best.special_rule) {
       res.warnings.push(spec_msg.get(best.product_code));
       const n_sp = cands.filter((c) => c.special_rule && c.score >= th_match).length;
@@ -681,6 +733,7 @@
     _name_relation, salt_alias_candidate, PERCENT_TO_MCG_PER_ML, PERCENT_W_W, pack_is_mass, _conc, _quantity_matches,
     _mixed_total_equal, _eq_as_ingredient, _amount_relation, _eq_rank, _pack_rank, score_pair,
     _special_candidates, FOUND_TOP_N, _found_summary, match_row, mark_duplicate_matches,
+    form_rank, _form_field_rank, FORM_TIE_NOTE, reject_strength_diff, R_STRENGTH_REJECT,
     // tiện ích dùng chung với master_normalizer / alias_store
     _py_repr,
     // golden.cjs tìm TX.matcher.from_tables

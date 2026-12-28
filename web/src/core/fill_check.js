@@ -73,6 +73,7 @@
       if (text === null) { missing.push(sp.id); continue; }
       const ptext = part.model.paragraphs[i].text;
       if (sp.action === "insert_after" && text && sp.end > 0 && !/\s/.test(ptext[sp.end - 1])) text = " " + text;
+      if (sp.action === "insert_after" && text && /[\p{L}\p{N}]/u.test(ptext[sp.end] || "")) text += " ";   // chèn giữa chữ: cách chữ sau
       const start = sp.action === "insert_after" ? sp.end : sp.start;
       (byPart[part.name] = byPart[part.name] || []).push({ id: sp.id, i, start, end: sp.end, text });
     }

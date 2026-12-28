@@ -10,11 +10,14 @@
   const MAX_ROWS = 3000;
   const PARSE_VN = { OK: "Tốt", NEEDS_REVIEW: "Cần duyệt", NO_DATA: "Không có dữ liệu" };
   const PARSE_BG = { NEEDS_REVIEW: "#ffe49a", NO_DATA: "#e4e4e7" };
-  const COLS = [["Mã Sản Phẩm", 112], ["Tên Sản Phẩm", 260], ["Tên Hoạt Chất", 260], ["Nồng độ - Hàm lượng", 150],
-    ["Sau bóc tách", 300, true], ["Bóc tách", 120]];
+  const COLS = [["Mã Sản Phẩm", 112], ["Tên Sản Phẩm", 240], ["Tên Hoạt Chất", 240], ["Nồng độ - Hàm lượng", 150],
+    ["Dạng bào chế", 160], ["Đường dùng", 130], ["Sau bóc tách", 280, true], ["Bóc tách", 120]];
   // Bấm đúp để sửa — CHỈ 3 cột này (người dùng chốt 2026-11-24); cột khác không sửa được.
-  const EDIT_FIELD = { 1: "ProductName", 2: "ActiveIngredient", 3: "Strength" };
-  const FIELD_LABEL = { ProductName: "Tên Sản Phẩm", ActiveIngredient: "Tên Hoạt Chất", Strength: "Nồng độ - Hàm lượng" };
+  // + Dạng bào chế / Đường dùng (2026-12-28)
+  const EDIT_FIELD = { 1: "ProductName", 2: "ActiveIngredient", 3: "Strength", 4: "DosageForm", 5: "Route" };
+  const FIELD_LABEL = { ProductName: "Tên Sản Phẩm", ActiveIngredient: "Tên Hoạt Chất", Strength: "Nồng độ - Hàm lượng",
+    DosageForm: "Dạng bào chế", Route: "Đường dùng" };
+  const OPTIONAL_COLS = new Set(["DosageForm", "Route"]);
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const str = (v) => (v === null || v === undefined ? "" : String(v));
 
@@ -82,8 +85,8 @@
       const lab = (t) => el("span", { class: "muted", text: t });
       const r2 = el("div", { class: "row" }, lab("Sheet"), this.cbSheet, lab("Từ dòng"), this.spStart);
       for (const [key, label] of [["ProductCode", "Mã SP"], ["ProductName", "Tên SP"],
-        ["ActiveIngredient", "Hoạt chất"], ["Strength", "Hàm lượng"]]) {
-        const cb = D.select(D.LETTERS, d.columnMap[key]);
+        ["ActiveIngredient", "Hoạt chất"], ["Strength", "Hàm lượng"], ["DosageForm", "Dạng BC"], ["Route", "Đường dùng"]]) {
+        const cb = D.select(OPTIONAL_COLS.has(key) ? [""].concat(D.LETTERS) : D.LETTERS, d.columnMap[key] || "");
         cb.classList.add("col");
         this.cols[key] = cb;
         r2.append(lab(label), cb);
@@ -93,7 +96,7 @@
       const hint = el("div", { class: "muted small",
         text: "Cập nhật tại chỗ theo ProductCode: sản phẩm mới được thêm, sản phẩm đổi dữ liệu được sửa, " +
           "sản phẩm không còn trong file bị xoá. Nạp lại từ file sẽ GHI ĐÈ các chỗ đã sửa tay trên bảng bên dưới. " +
-          "Bấm đúp vào ô Tên Sản Phẩm / Tên Hoạt Chất / Nồng độ - Hàm lượng để sửa." });
+          "Bấm đúp vào ô Tên Sản Phẩm / Tên Hoạt Chất / Nồng độ - Hàm lượng / Dạng bào chế / Đường dùng để sửa." });
       return el("div", { class: "card" }, r1, r2, hint);
     }
 
@@ -218,7 +221,7 @@
       const r = this.rows[this.vt.keyAt(i)];
       const p = this.pending.get(r.ProductCode);
       const vals = [r.ProductCode, this._value(r, "ProductName"), this._value(r, "ActiveIngredient"),
-        this._value(r, "Strength"), str(r.Parsed).slice(0, 220)];
+        this._value(r, "Strength"), this._value(r, "DosageForm"), this._value(r, "Route"), str(r.Parsed).slice(0, 220)];
       vals.forEach((v, j) => {
         cells[j].textContent = str(v);
         const edited = !!p && has(EDIT_FIELD, j) && has(p, EDIT_FIELD[j]);
@@ -228,7 +231,7 @@
       });
       let status = has(PARSE_VN, r.Status) ? PARSE_VN[r.Status] : "—";
       if (r.IsSpecial) status = "Rule đặc thù";
-      const c = cells[5];
+      const c = cells[7];
       c.textContent = status;
       c.title = status;
       c.style.background = !r.IsSpecial && has(PARSE_BG, r.Status) ? PARSE_BG[r.Status] : "";

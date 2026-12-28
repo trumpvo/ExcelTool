@@ -506,7 +506,11 @@
     }
     /** Cột Cảnh báo = cảnh báo trùng sản phẩm (nếu có) + display_warnings(). */
     warningsOf(res) {
-      const d = S.dup_note(res, this.dup);
+      let d = S.dup_note(res, this.dup);
+      // bản web: các lô cùng thuốc khớp cùng 1 sản phẩm là bình thường -> chỉ ghi chú, không bảo "kiểm tra lại"
+      if (d && !(TX.app && TX.app.getSettings && TX.app.getSettings().reviewDuplicateRows)) {
+        d = d.replace(/^TRÙNG SẢN PHẨM (\S+): cũng khớp ở dòng (.*) — kiểm tra lại$/u, "Cùng sản phẩm $1 với dòng $2");
+      }
       return d ? [d, ...res.display_warnings()] : res.display_warnings();
     }
     _renderRow(i, rowEl, cells) {

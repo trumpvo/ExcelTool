@@ -176,3 +176,22 @@ test("Gemini (SDK thật, fetch giả): host, key ở header, JSON schema, tắt
     assert.strictEqual(A.usage().unpriced, 1, "Gemini chưa có giá -> đếm 'chưa có giá'");
   } finally { globalThis.fetch = g; }
 });
+
+test("Gemini 404: lỗi nêu đúng tên model + lời Google; model trống -> báo chọn model, không gọi mạng", async () => {
+  await reset();
+  await A.saveSettings({ enabled: true, provider: "gemini", fallback: null, models: { gemini: "gemini-khong-co" } });
+  await A.setKey("gemini", "AIza-test");
+  const f = fakeFetch(() => [404, { error: { code: 404, status: "NOT_FOUND",
+    message: "models/gemini-khong-co is not found for API version v1beta, or is not supported for generateContent." } }]);
+  const g = globalThis.fetch; globalThis.fetch = f;
+  try {
+    await assert.rejects(A.call("readImage", PAYLOAD()), (e) => /"gemini-khong-co"/.test(e.message) && /Tải danh sách model/.test(e.message) && /not found/.test(e.message));
+    const t = await A.test("gemini");
+    assert.ok(!t.ok && /"gemini-khong-co"/.test(t.error));
+    await A.saveSettings({ models: { gemini: "" } });
+    const n = f.calls.length;
+    await assert.rejects(A.call("readImage", PAYLOAD()), /Chưa chọn model cho Gemini/);
+    assert.match((await A.test("gemini")).error, /Chưa có tên model/);
+    assert.strictEqual(f.calls.length, n);
+  } finally { globalThis.fetch = g; }
+});

@@ -70,7 +70,7 @@
     return { model: r.model };
   }
 
-  function error(e) {
+  function error(e, model) {
     const A = globalThis.AnthropicSDK;
     const is = (n) => A && A[n] && e instanceof A[n];
     const st = e && e.status;
@@ -81,7 +81,8 @@
     if (st === 400 && /credit balance/i.test((e && e.message) || "")) return { code: "quota" };
     if (is("RateLimitError") || st === 429) return { code: "rate" };
     if (is("InternalServerError") || (st >= 500 && st < 600)) return { code: "overloaded" };
-    if (st === 404) return { code: "other", message_vi: "Không có model này (chọn lại ở Cấu hình › AI)." };
+    if (st === 404) return { code: "other", message_vi: `Anthropic không có model "${model || "?"}" cho key này. ` +
+      `Vào Cấu hình › AI, bấm "Tải danh sách model", chọn một model trong danh sách, Kiểm kết nối. (${msg.slice(0, 160)})` };
     if (st === 400) return { code: "other", message_vi: `Yêu cầu bị từ chối (400): ${String((e && e.message) || "").slice(0, 200)}` };
     return { code: "other" };
   }

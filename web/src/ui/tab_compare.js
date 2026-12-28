@@ -81,9 +81,14 @@
       this.cbSt = D.select(COL_LETTERS, cm.Strength || "");
       this.cbAi.title = "Cột chứa tên hoạt chất — bắt buộc xác nhận, header mỗi file một khác";
       this.cbSt.title = "Cột chứa nồng độ / hàm lượng";
+      // CHỈ BẢN WEB (2026-12-28): tuỳ chọn — dùng khi nhiều sản phẩm trùng hoạt chất + hàm lượng
+      this.cbForm = D.select(COL_LETTERS, cm.DosageForm || "");
+      this.cbRoute = D.select(COL_LETTERS, cm.Route || "");
+      this.cbForm.title = "Cột Dạng bào chế (tuỳ chọn) — khi trùng hoạt chất + hàm lượng thì so tiếp cột này";
+      this.cbRoute.title = "Cột Đường dùng (tuỳ chọn) — khi trùng hoạt chất + hàm lượng thì so tiếp cột này";
       this.cbStt = D.select(COL_LETTERS, last.sttColumn || "");
       this.cbStt.title = "Cột STT trong hồ sơ mời thầu — ghi vào cột C của file xuất (để trống nếu không cần)";
-      for (const c of [this.cbAi, this.cbSt, this.cbStt]) { c.classList.add("col"); c.addEventListener("change", () => this._preview()); }
+      for (const c of [this.cbAi, this.cbSt, this.cbForm, this.cbRoute, this.cbStt]) { c.classList.add("col"); c.addEventListener("change", () => this._preview()); }
 
       this.btnPv = D.iconButton("chevron", "Xem thử", () => this._togglePreview(), "soft");
       this.btnPv.classList.add("toggle", "ico-after");
@@ -100,7 +105,10 @@
         el("div", { class: "setup-file-top" }, headL, fileField, btnFile),
         el("div", { class: "row setup-fields" },
           lab("Sheet"), this.cbSheet, lab("Từ dòng"), this.spStart,
-          lab("Hoạt chất"), this.cbAi, lab("Hàm lượng"), this.cbSt, lab("STT"), this.cbStt, this.btnPv));
+          lab("Hoạt chất"), this.cbAi, lab("Hàm lượng"), this.cbSt, lab("STT"), this.cbStt, this.btnPv),
+        // tuỳ chọn (2026-12-28): trùng hoạt chất + hàm lượng thì so tiếp 2 cột này
+        el("div", { class: "row setup-fields setup-opt" }, el("span", { class: "fld-lbl muted", text: "Khi trùng hoạt chất + hàm lượng, so tiếp:" }),
+          lab("Dạng bào chế"), this.cbForm, lab("Đường dùng"), this.cbRoute));
 
       // ---- thẻ phải: Xử lý (tiến độ tổng + nút)
       this.runIcon = D.icon("refresh", "head-ico");
@@ -154,11 +162,11 @@
       this.info = el("div", { class: "detail-info" });
       this.lbCand = el("span", { text: "Ứng viên trong master" });
       this.candBody = el("tbody");
-      const head = el("tr", null, ...["Mã Sản Phẩm", "Tên Sản Phẩm", "Tên Hoạt Chất", "Nồng độ - Hàm lượng", "Ghi chú"]
+      const head = el("tr", null, ...["Mã Sản Phẩm", "Tên Sản Phẩm", "Tên Hoạt Chất", "Nồng độ - Hàm lượng", "Dạng bào chế", "Đường dùng", "Ghi chú"]
         .map((t) => el("th", { text: t })));
       // Mã 105 · Tên SP 200 · Nồng độ 160 (vừa tiêu đề) cố định; Ghi chú + Tên Hoạt Chất tính theo bề ngang
       // bảng (_sizeCandCols): Ghi chú ~200px ở màn 1366, ~300px ở 1536; Tên Hoạt Chất nhận phần còn lại.
-      this.candCols = [105, 200, 230, 160, 200].map((w) => el("col", { style: { width: w + "px" } }));
+      this.candCols = [105, 160, 200, 160, 120, 100, 160].map((w) => el("col", { style: { width: w + "px" } }));
       this.candTable = el("table", { class: "cands" }, el("colgroup", null, ...this.candCols),
       el("thead", null, head), this.candBody);
       this.candWrap = el("div", { class: "cands-wrap", tabindex: "0" }, this.candTable);
@@ -271,9 +279,12 @@
       const sheets = wb.sheets || [];
       D.setOptions(this.cbSheet, sheets);
       if (sheets.length) {
-        this.cbSheet.value = sheets[0];
-        this.cbSheet.title = sheets[0];
-        this._onSheet(sheets[0]);
+        // sheet đầu tiên có cả cột hoạt chất + hàm lượng (không phải lúc nào cũng là sheet 1)
+        const best = (TX.app.bestSheet && TX.app.bestSheet(wb)) || sheets[0];
+        this.cbSheet.value = best;
+        this.cbSheet.title = best;
+        this._onSheet(best);
+        if (best !== sheets[0]) D.toast(`Đã chọn sheet "${best}" — sheet có cột hoạt chất + hàm lượng.`);
       }
     }
 
@@ -295,11 +306,16 @@
       try { guess = TX.app.guessColumns(this.wb, sheet) || {}; } catch (_e) { guess = {}; }
       if (guess.ActiveIngredient) this.cbAi.value = guess.ActiveIngredient;
       if (guess.Strength) this.cbSt.value = guess.Strength;
+      this.cbForm.value = guess.DosageForm || "";
+      this.cbRoute.value = guess.Route || "";
       if (guess.STT) this.cbStt.value = guess.STT;
+      if (guess.DataRow) this.spStart.value = String(guess.DataRow);      // ngay dưới dòng tiêu đề
       this._preview();
     }
 
-    _columnMap() { return { ActiveIngredient: this.cbAi.value, Strength: this.cbSt.value }; }
+    _columnMap() {
+      return { ActiveIngredient: this.cbAi.value, Strength: this.cbSt.value, DosageForm: this.cbForm.value, Route: this.cbRoute.value };
+    }
     _startRow() {
       const v = parseInt(this.spStart.value, 10);
       return Number.isFinite(v) ? Math.max(1, Math.min(100000, v)) : 1;
@@ -557,6 +573,10 @@
       if (res.review_decision) head.append(" → ", el("b", { text: decided }));
       const kv = [["Hoạt chất (file)", p ? p.raw_ingredient : ""], ["Hàm lượng (file)", p ? p.raw_strength : ""],
         ["Sau bóc tách", trow.parsed || ""]];
+      // CHỈ BẢN WEB: Dạng bào chế / Đường dùng của input (nếu có chọn cột)
+      const ex = (p && p.extra) || {};
+      if (ex.dosage_form) kv.push(["Dạng bào chế (file)", ex.dosage_form]);
+      if (ex.route) kv.push(["Đường dùng (file)", ex.route]);
       const tbl = el("table", { class: "kv" }, el("tbody", null, ...kv.map(([k, v]) =>
         el("tr", null, el("td", { class: "k", text: k }), el("td", { text: v || "—" })))));
       // nhiều sản phẩm trùng (cùng hoạt chất + hàm lượng, chỉ khác tên): dòng Note nền vàng dưới "Sau bóc tách"
@@ -596,7 +616,7 @@
       const chosenSet = new Set(res.review_decision === "ACCEPT" ? res.chosen_candidates().map((c) => c.product_code) : []);
       cs.forEach((c, i) => {
         const note = this._candNote(res, c);
-        const vals = [c.product_code, c.product_name, c.active_ingredient || "", c.strength || "", note];
+        const vals = [c.product_code, c.product_name, c.active_ingredient || "", c.strength || "", c.dosage_form || "", c.route || "", note];
         const tr = el("tr", null, ...vals.map((v) => el("td", {
           text: v === null || v === undefined ? "" : String(v),
           title: c.reasons && c.reasons.length ? c.reasons.join("\n") : (v === null || v === undefined ? "" : String(v)) })));
@@ -648,9 +668,9 @@
       // clientWidth đã trừ thanh cuộn dọc; chừa thêm 4px cho viền ô (border-collapse) để không sinh thanh cuộn ngang
       const W = this.candWrap.clientWidth - 4;
       if (W <= 0) return;
-      const FIXED = 105 + 200 + 160 + 200;
-      this.candCols[2].style.width = Math.max(180, W - FIXED) + "px";
-      this.candCols[4].style.width = "200px";
+      const FIXED = 105 + 160 + 160 + 120 + 100 + 160;
+      this.candCols[2].style.width = Math.max(140, W - FIXED) + "px";
+      this.candCols[6].style.width = "160px";
     }
 
     _selectCand(i, noFocus, single) {

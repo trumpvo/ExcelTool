@@ -43,12 +43,12 @@ test("S0 -> S6: nhập tay, duyệt, điền, checklist, xuất; log nạp lại
 
   // S1: dữ liệu
   assert.strictEqual(F.prefill(s, FIELDSET), 1);
-  assert.strictEqual(s.values.ten.status, "pending");
-  assert.deepStrictEqual(F.can_advance(s, FIELDSET).pending.sort(), ["ds", "so_qd", "ten"]);
+  assert.strictEqual(s.values.ten.status, "confirmed", "giá trị từ Cấu hình không cần xác nhận");
+  assert.deepStrictEqual(F.can_advance(s, FIELDSET).pending.sort(), ["ds", "so_qd"]);
   assert.deepStrictEqual(F.setValue(s, FIELDSET, "so_qd", "18x3", {}).ok, true);     // text: nhận mọi chữ
   assert.strictEqual(F.setValue(s, FIELDSET, "gia", "1.500.000đ").ok, true);          // derived: user ghi đè
   assert.strictEqual(F.setValue(s, FIELDSET, "so_qd", "183", { pdf: "qd.pdf" }).ok, true);
-  assert.strictEqual(F.confirmValues(s), 1);
+  assert.strictEqual(F.confirmValues(s), 0, "không còn giá trị chờ (Bên B đã tự xác nhận)");
   F.skipList(s, "ds");
   assert.ok(F.can_advance(s, FIELDSET).ok, F.can_advance(s, FIELDSET).why);
   assert.strictEqual(F.values(s, FIELDSET).gia, "1500000");

@@ -41,7 +41,8 @@ function masterSpec(extraSheets = []) {
 const QUERIES = [["cefaclor", ""], ["CEFACLOR", ""], ["", "5%"], ["", "mg/ml"], ["dưới dạng", ""], ["DƯỚI DẠNG", ""],
   ["_", ""], ["%", ""], ["\\", ""], ["  vitamin  ", ""], ["", ""], ["acid", "100"], ["zzz", ""]];
 
-const plainSearch = (rows) => rows.map((r) => Object.assign({}, r, { IsSpecial: r.IsSpecial ? 1 : 0 }));
+// DosageForm / Route: phần thêm của bản web (Python không có) -> bỏ khi so
+const plainSearch = (rows) => rows.map(({ DosageForm, Route, ...r }) => Object.assign({}, r, { IsSpecial: r.IsSpecial ? 1 : 0 }));
 
 test("init hạt giống + masterHealth + searchMaster khớp SQL Python", async (t) => {
   const r = await TX.app.init({ storage: "memory" });

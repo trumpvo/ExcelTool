@@ -42,7 +42,8 @@ S0 Trống ─► S1 Đã nạp file ─► S2 Dữ liệu đã duyệt ─► S
 - Mỗi bước có nút "Làm lại bước này"; quay lui làm mất kết quả các bước sau (hỏi xác nhận).
 - Phiên lưu tạm trong `TX.store` (key `fill.session`) để F5 không mất. Giữ bytes của Word + Excel (nếu tổng ≤ 30 MB)
   và **ảnh trang 1** của PDF, không giữ bytes PDF. Thiếu file thì yêu cầu nạp lại (kiểm sha256 khớp).
-- Mở lại phiên từ file log (mục 7): nạp log + đúng file docx (sha256 khớp) → về đúng trạng thái đã lưu.
+- ~~Mở lại phiên từ file log~~ — bỏ khỏi giao diện (chốt 2026-12-14). `TX.fill.loadLog` vẫn còn (test dùng); phiên dở dang
+  khôi phục từ `fill.session`.
 
 ---
 
@@ -289,7 +290,18 @@ DOC <tên file>
 1. Sau khi che, chạy lại lớp 1 + 2 trên bản đã che. Còn kết quả → **chặn gửi**, hiện danh sách chỗ sót.
 2. Màn xem trước: hiện đúng chuỗi sẽ gửi (có ô tìm). Nút **Gửi** chỉ bật sau khi user mở xem trước ít nhất 1 lần
    cho mẫu đó **[MẶC ĐỊNH]**; có tuỳ chọn "Không hỏi lại với mẫu đã nhớ".
-3. Đổi mã ngược (`unmask`) chỉ áp vào `quote`/`before` AI trả; mã lạ AI tự bịa → spot `not_found`.
+3. Đổi mã ngược (`unmask`) chỉ áp vào phần chữ AI chép lại (ngoài tag, §6.3); mã lạ AI tự bịa → spot `not_found`.
+
+### 5.3 Lược mục Bên A (`TX.fill_tags.partyA`, chốt 2026-12-14)
+
+Thông tin Bên A (bệnh viện) luôn có sẵn trong mẫu, tool **không điền**. Trước khi che, code lược hẳn khỏi văn bản gửi AI:
+- Khối từ đoạn mở mục Bên A ("BÊN A …", "Bên mua:", "… (sau đây gọi là Bên A)") tới trước đoạn mở mục Bên B
+  ("BÊN B …", "Bên bán:", "… (sau đây gọi là Bên B)"), tối đa 40 dòng → một dòng `[¶17–¶27] ⟦BÊN A — đã lược, giữ nguyên⟧`.
+- Bảng chữ ký: cột có ô "ĐẠI DIỆN (HỢP PHÁP CỦA) BÊN A" → mọi ô của cột đó thành `⟦BÊN A — đã lược⟧`.
+- Chốt chặn: tag AI gắn trong các đoạn đã lược bị bỏ (log `ai.locate.party_a`); chỗ quét được trong đó không đưa vào danh sách.
+- AI là bên quyết định: sau khi AI trả về, chỗ code quét thấy mà AI không gắn tag (và chưa có trường) chuyển sang **Đã bỏ** (lý do `ai_skip`, log `ai.locate.skip_scan`, khôi phục được) — không đưa vào "Cần xử lý". "Cần xử lý" chỉ còn tag AI không đặt được.
+- Không nhận ra mục Bên A → bật che lớp 3 cho lần gửi đó và màn xem trước báo rõ.
+- Câu điều khoản nhắc "Bên A …" (vd "Bên A cam kết thanh toán…") không bị lược.
 
 ---
 
@@ -334,6 +346,12 @@ Code **tự chụp** khi import, không cần user làm gì. Ở hộp xem trư�
 trên ảnh trang 1) nếu vùng mặc định thiếu thông tin; bấm "Lưu vùng này cho hồ sơ" thì lần sau hồ sơ đó dùng vùng mới
 (ghi đè `profile.region` theo tỉ lệ trang). **[MẶC ĐỊNH]** — làm ở P5.
 
+**Gom ảnh (chốt 2026-12-14): mọi PDF của phiên gửi trong 1 lần gọi** (`TX.fill.readImages`). Thứ tự phần gửi:
+"Ảnh a1 — loại giấy tờ + khoá cần đọc", ảnh 1, "Ảnh a2 — …", ảnh 2…; schema `{a1:{…khoá hồ sơ 1…}, a2:{…}}`,
+`max_tokens` = 200 × số ảnh; không gửi tên file. Kết quả tách theo `aK` rồi `applyRead` từng PDF theo thứ tự (kiểm chéo
+giữa PDF như cũ). Lỗi AI → mọi PDF trong lần gửi ghi lỗi. Giao diện: 1 nút "Đọc (lại) bằng AI (N ảnh, gửi 1 lần)" dưới các
+ảnh; mỗi ảnh chỉ còn "Sửa vùng cắt…". `ai_calls` ghi 1 mục `{kind:"readImage", pdfs:[…], images:[{w,h,bytes}]}`.
+
 **Giảm ảnh theo vùng cần đọc (chốt 2026-12-13): mỗi PDF gửi ĐÚNG 1 ảnh, rộng 900 px.**
 - `profile.region = {y0, y1}` — **1 vùng liền** theo tỉ lệ chiều cao trang 1 (+ `x0, x1`, mặc định 0,08–0,93 để bỏ lề).
   Khai báo một lần cho mỗi loại giấy tờ; user kéo chỉnh được và lưu lại (xem trên).
@@ -372,27 +390,34 @@ Rule mặc định (sửa được ở Cấu hình):
 - R1: chữ trong ngoặc tròn/vuông mang ý hướng dẫn điền là chỗ cần điền.
 - R2: chữ tô vàng là chỗ cần thay.
 - R3: chuỗi dấu chấm / gạch dưới sau một nhãn là chỗ cần điền.
-- R4: thông tin trong mục BÊN A lấy dữ liệu bên A, không lẫn sang bên B.
+- R4: mục BÊN A (bên mua) giữ nguyên, không điền; trường Bên B chỉ điền vào mục BÊN B (code còn lược hẳn mục Bên A, §5.3).
 - R5: không đụng vào chú thích (1), (2) và mục lục.
 - R6: giá trị CŨ đã điền sẵn trong mẫu (số/ngày quyết định, mã hiệu, số hợp đồng, ngày hiệu lực…) mà ứng với một trường cũng là chỗ cần thay.
 - R7: nhãn kết thúc bằng `:` mà sau đó trống là chỗ cần điền (chèn sau nhãn); chữ hướng dẫn trong `[...]` thì xoá.
 
 Danh sách trường gửi kèm có cả trường `list` với tên các cột, để AI nhận ra dòng mẫu bảng lặp.
 
-Schema trả về:
+Schema trả về (kiểu tag, chốt 2026-12-14 — thay cho `spots: [{para, quote, before, …}]`):
 ```json
 { "rows":   [ { "table": "T2", "row": 2, "list": "ds_thuoc", "cells": [ { "c": 1, "col": "#stt" }, { "c": 2, "col": "ten_thuoc" } ] } ],
-  "spots":  [ { "para": "¶4", "quote": "(...)", "before": "Tên đơn vị: ", "field": "ten_cong_ty_a",
-                "part": "full", "rule": "R1", "confidence": "high" } ],
+  "paras":  [ { "para": "¶12", "text": "thực hiện gói thầu số {goi_thau_so} theo Quyết định số {qd_so}/{qd_ky_hieu} ngày {qd_ngay}",
+                "rule": "R6", "confidence": "high" } ],
   "unsure": [ { "para": "¶9", "quote": "(…)", "reason": "không có trường phù hợp" } ] }
 ```
-`quote` = đúng phần chữ sẽ bị thay (không gồm nhãn ⟦⟧), `before` = tối đa 30 ký tự ngay trước. Không giải thích lý do.
-Đã làm (T055): mỗi spot thêm `action` (replace | insert_after | delete — delete thì field rỗng); mọi khoá bắt buộc trong schema.
+- `text` = chữ của **riêng đoạn đó** chép nguyên văn, mỗi chỗ cần điền thay bằng tag `{truong}` / `{truong:part}`;
+  chữ hướng dẫn cần xoá → `{-}`. AI không viết giá trị.
+- Code (`TX.fill_tags.toSpots`): tách chữ ngoài tag, đổi ngược mã che, bỏ nhãn ⟦⟧, khớp lần lượt vào đoạn gốc (nới khoảng trắng,
+  số dấu chấm/…/_, kiểu ngoặc kép, gạch nối). Phần nằm giữa hai đoạn khớp = chỗ điền (`replace`); rỗng = `insert_after`;
+  dãy ≥ 2 khoảng trắng = chỗ trống → thay, chừa 1 khoảng hai bên. Khớp nới hoặc AI bỏ phần đầu/cuối đoạn → `loose` (vàng).
+  Chữ không khớp, hai tag liền nhau, mã bịa, `{-}` không có gì để xoá → spot đỏ kèm lý do.
+- Ra đúng dạng spot (§3.5, có start/end) nên bước điền, kiểm, nhớ mẫu không đổi.
+- Chèn giữa hai chữ: code tự thêm khoảng trắng trước/sau giá trị.
 
 ### 6.4 Kiểm spot (`TX.fill_spots.validate`)
 
-Thứ tự, dừng ở lỗi nặng đầu tiên:
+Thứ tự, dừng ở lỗi nặng đầu tiên (spot từ tag đã có start/end → bước 3 chỉ kiểm lại đúng offset):
 
+0. Spot từ tag có lỗi khớp → `not_found` (đỏ, kèm lý do); `loose` → vàng.
 1. `unmask(quote)`, `unmask(before)`; bỏ nhãn ⟦⟧; đổi ` → `/` ⏎ ` ngược.
 2. Đoạn `para` tồn tại → không thì `not_found` (đỏ).
 3. Tìm mọi vị trí `quote` trong văn bản đoạn; lọc theo `before` (so sau khi gộp khoảng trắng).
@@ -519,7 +544,9 @@ Với mỗi spot `accepted`, giá trị = `format(value, field.type, part)`:
 ### 8.2 Xuất
 
 - `.docx` → `TX.app` cơ chế lưu sẵn có (hỏi nơi lưu / tải về theo Cấu hình). Tên: `<tên mẫu>_dienmau_<thời gian>.docx`.
-- Log `.json` cùng tên.
+- Log `.json` cùng tên, **tự ghi khi xuất .docx, không hỏi nơi lưu** (chốt 2026-12-14): vào "Thư mục lưu log" chọn 1 lần ở
+  Cấu hình › Điền mẫu (`showDirectoryPicker`, handle lưu ở `fill.log_dir` trong IndexedDB, không vào sao lưu). Chưa chọn
+  thư mục / trình duyệt không hỗ trợ / không cấp quyền ghi → tải về thư mục Tải xuống. Nút "Lưu lại log JSON" ghi thêm bản hiện tại.
 - Báo cáo mapping: sheet Excel 1 trang (ExcelJS đã có): Chỗ · Đoạn (trích) · Trường · Giá trị · Nguồn · Tin cậy · Trạng thái.
 
 Đã làm (T059): nút "Báo cáo mapping (.xlsx)" ở bước 5, tên `<tên mẫu>_dienmau_<thời gian>_mapping.xlsx`. Mỗi spot 1 dòng theo
@@ -561,7 +588,8 @@ Bấm vào mục checklist → cuộn tới chỗ trong bản xem trước.
 
 ### 10.1 Tab "Điền mẫu" (thêm sau tab SearchPDF, biểu tượng `file`)
 
-Thanh bước trên cùng: **1 Nạp file · 2 Dữ liệu · 3 Đề xuất điền · 4 Duyệt bản điền · 5 Kiểm & xuất**.
+Thanh bước trên cùng: **1 Nạp file · 2 Dữ liệu · 3 Duyệt bản điền · 4 Kiểm & xuất** (chốt 2026-12-14: bỏ bước "Đề xuất điền";
+bước 3 gộp trạng thái S2 + S3, trạng thái phiên S0–S6 giữ nguyên).
 Bước chưa tới bị mờ; nút "Tiếp" khoá khi bước hiện tại còn mục chờ duyệt.
 
 **Bước 1 — Nạp file**
@@ -577,23 +605,20 @@ Bước chưa tới bị mờ; nút "Tiếp" khoá khi bước hiện tại còn
 - Nút "Đọc bằng AI" (mỗi PDF hoặc tất cả) → hộp xem trước ảnh (nếu bật) → gửi → điền vào bảng.
 - Nút "Xác nhận các giá trị chắc chắn". Sang bước 3 khi trường required đều `confirmed`/`edited`.
 
-**Bước 3 — Chỗ điền**
-- Trái: bản xem trước Word (HTML dựng từ mô hình đoạn: đoạn, tiêu đề, bảng, đậm/nghiêng/gạch, tô nền), spot tô theo màu.
-- Phải: danh sách spot nhóm theo màu; mỗi spot: trích đoạn, trường (dropdown đổi được), giá trị sẽ điền, nút Nhận/Bỏ.
-- Nút "Tìm bằng AI" → hộp xem trước văn bản đã che (có đếm ký tự, ước chi phí) → Gửi.
-- Nút "Xác nhận tất cả chỗ xanh". Bôi chọn chữ trong bản xem trước → "Thêm chỗ điền" (spot `origin: user`).
-- Mục "Có thể bị bỏ sót" (spot từ quét). Mục "Bảng lặp": dòng mẫu, ánh xạ ô → cột, số bản ghi sẽ điền. Mục "Chưa hỗ trợ" (text box).
+**Bước 3 — Duyệt bản điền** (gộp "Chỗ điền" + "Duyệt bản đã điền", chốt 2026-12-14)
+- Vào bước (lần đầu): code quét chỗ trống + dòng mẫu bảng lặp → mẫu đã nhớ (§6.7) thì nạp chỗ cũ;
+  không thì (AI bật) tự mở màn xem trước văn bản gửi AI (§5.2) → Gửi → AI gắn tag (§6.3).
+- `TX.fill.autoAccept`: tự nhận chỗ AI / mẫu đã nhớ không đỏ, có trường (hoặc xoá chữ hướng dẫn), và dòng mẫu đã ghép cột.
+  Chỗ đỏ, chỗ AI không định vị được, chỗ code quét thấy → mục **Cần xử lý** (chọn trường để điền, hoặc Bỏ).
+- Trái: bản **đã điền** (code điền vào bản sao), giá trị tô xanh (cam = user thêm/sửa), chỗ cần xử lý tô đỏ (dời vị trí theo giá trị đã điền).
+- Phải: Cần xử lý · Bảng lặp (ghép ô → cột, số dòng đã điền, ô "Đúng") · Đã điền (ô "Đúng", Sửa giá trị, Bỏ, đổi trường/part,
+  nguồn chỗ: AI / nhớ / user / quét) · Đã bỏ (Khôi phục) · AI không chắc.
+- Thanh công cụ: Tìm (lại) bằng AI… · Thêm chỗ điền từ chữ đang bôi (bôi trên bản đã điền; code đổi về vị trí trong mẫu gốc,
+  chặn chọn trong giá trị đã điền hoặc dòng bảng mới sinh) · Xác nhận tất cả (bật sau khi cuộn hết danh sách) · Bỏ các chỗ còn chờ ·
+  Kiểm ngữ nghĩa bằng AI….
+- Tiếp (`TX.fill.reviewGate` → `finishReview`, S2 → S3 → S4): hết chỗ chờ, mọi chỗ đã nhận có trường, mọi chỗ đã nhận đánh dấu "Đúng".
 
-Bước 3 là "đề xuất": mỗi chỗ AI đọc hiểu mục đó (vd mục BÊN A, dòng "Số quyết định") và đề xuất
-**trường + giá trị sẽ điền** (giá trị do code lấy từ dữ liệu đã duyệt ở bước 2). User Nhận / Bỏ / đổi trường từng chỗ.
-
-**Bước 4 — Duyệt bản đã điền**
-- Code điền vào bản sao, bản xem trước hiện văn bản **đã điền**, mỗi giá trị vừa điền **tô sáng** (xanh lá = đã nhận
-  ở bước 3, cam = user thêm/sửa tay). Bấm một chỗ → hiện trường, nguồn (PDF + ảnh trang 1, hoặc "user nhập").
-- Mỗi chỗ có ô tick "Đúng"; sửa giá trị ngay tại đây được (ghi `decisions`, đánh dấu cam).
-- "Xác nhận tất cả" chỉ bật sau khi user đã cuộn/xem hết danh sách. Tiếp sang bước 5 khi mọi chỗ đã tick.
-
-**Bước 5 — Kiểm & xuất**
+**Bước 4 — Kiểm & xuất**
 - Chạy checklist tự động. Bảng checklist ba mức; Lỗi chặn nút xuất (trừ khi user tick "Vẫn xuất").
 - Chế độ: Track Changes / Ghi thẳng; Bỏ tô vàng; Giữ tô sáng chỗ đã điền trong file xuất (mặc định bật, để người
   duyệt sau thấy ngay); Thêm comment.
@@ -633,6 +658,7 @@ API key **không** vào file sao lưu (`exportBackup` bỏ `ai.keys`). Disclaime
 | `fill.lists` | cấu hình Excel theo trường danh sách (`<bộ trường>.<trường>`: sheet, dòng tiêu đề, ánh xạ, bộ lọc) | Có |
 | `fill.memory` | mẫu đã nhớ `{ schema, items: [{ fingerprint, name, fieldset_id, fieldset_hash, spots, rows, saved_at, used_at }] }` | Có |
 | `fill.settings` | chế độ điền, lớp che, xem trước | Có |
+| `fill.log_dir` | thư mục lưu log (FileSystemDirectoryHandle, chỉ IndexedDB) | Không |
 | `fill.session` | phiên đang làm (bytes Word/Excel ≤ 30 MB, ảnh trang 1) | Không |
 | `ai.settings` | nhà, model, dự phòng, bảng giá, giới hạn ngày | Không (theo máy, chốt khi code) |
 | `ai.keys` | API key | **Không** |
@@ -817,7 +843,7 @@ mất tô màu) — **chưa xem được tô vàng và cấu trúc bảng thật
 - [ ] Hỗ trợ nạp `.doc` (F1): thử đọc chữ + bảng + tô màu từ `.doc`, dựng mô hình đoạn như `.docx`, xuất `.docx`. Sau v1 — cổng 4.0 (user Save As) thay thế, không chặn P1.
 - [ ] **4 cột Phụ lục thiếu trong Excel** (quy cách, hạn dùng, GĐKLH/GPNK, cơ sở SX - nước SX) — chọn nguồn (20.8). v1 để trống + tô đỏ.
 - [ ] Số lượng Phụ lục: có cộng "Số lượng tùy chọn mua thêm" không (v1: không cộng).
-- [ ] Nguồn Mã KCB của Bên A để lọc Excel (v1: lọc theo tên cơ sở y tế; Mã KCB nhập tay tuỳ chọn).
+- [x] Nguồn Mã KCB của Bên A để lọc Excel — bỏ nhập tay; lọc đặt ở khung Excel bước 2, được nhớ (2026-12-14).
 - [ ] File Excel thật (thay ảnh chụp) để viết test `fill_list` với dữ liệu thật (không commit).
 
 ---
@@ -868,10 +894,12 @@ Mỗi hồ sơ khai báo **trang cần đọc** (`pages`) — mặc định `[1]
 
 **Hồ sơ `thoa_thuan_khung` — Thỏa thuận khung** (`pages: [1]`, vùng: y 0,02–0,32 — ngày, số, gói, mã hiệu; trang 2 không cần vì Bên B lấy từ config)
 
+File TTK **không bắt buộc**; nạp thì đọc được gì dùng nấy (`required: []`, không dừng khi thiếu số/ngày — chốt 2026-12-14).
+
 | Trường | Nhãn | Kiểu | Viết tay? | Kiểm |
 |---|---|---|---|---|
-| `ttk_so` | Số thỏa thuận khung | text | không | |
-| `ttk_ngay` | Ngày ký TTK | date | thường có (ngày) | ≥ `tct_ngay`; ≤ ngày ký HĐ |
+| `ttk_so` | Số thỏa thuận khung | text | không | **không bắt buộc** (file TTK không phải lúc nào cũng có, chốt 2026-12-14) |
+| `ttk_ngay` | Ngày ký TTK | date | thường có (ngày) | **không bắt buộc**; nếu có: ≥ `tct_ngay`; ≤ ngày ký HĐ |
 | `goi_thau_so`, `ma_hieu` | | | không | `same_package` |
 | `tct_so` (trang 2) | Thư chấp thuận được căn cứ | text | không | = `tct_so` của thư chấp thuận (lần thử: lệch 1235 ≠ 1234 → khác gói) |
 
@@ -880,25 +908,28 @@ Mỗi hồ sơ khai báo **trang cần đọc** (`pages`) — mặc định `[1]
 Lưu ở Cấu hình › Điền mẫu › "Thông tin nhà thầu (Bên B)". Có thể nhiều bộ (nếu sau này có nhiều công ty), mặc định 1.
 
 `ben_b_ten`, `ben_b_dia_chi`, `ben_b_dien_thoai`, `ben_b_fax`, `ben_b_email`, `ben_b_tai_khoan` (số TK + ngân hàng + chi nhánh),
-`ben_b_mst`, `ben_b_dai_dien` (họ tên, không kèm "Ông/Bà"), `ben_b_chuc_vu`. Trống → chỗ điền tô vàng, checklist `complete` báo.
+`ben_b_mst`, `ben_b_dai_dien` (họ tên, không kèm "Ông/Bà"), `ben_b_chuc_vu`, `uq_so`, `uq_ngay` (giấy ủy quyền ký HĐ, tuỳ chọn —
+chuyển từ "user nhập" sang Cấu hình 2026-12-14). Trống → chỗ điền tô vàng, checklist `complete` báo.
 Kiểm: `ben_b_ten` ≈ `nha_thau_ten` (thư chấp thuận) — khác → Cảnh báo.
+Bước 2 (chốt 2026-12-14): giá trị lấy từ Cấu hình **tự xác nhận** (`status: confirmed`, log `value.prefill_saved`), ô **khoá**,
+chip "Từ Cấu hình" — sửa ở Cấu hình. Trường Cấu hình chưa có giá trị, hoặc giá trị sai định dạng → ô mở để nhập tay như thường.
 
 ### 20.4 Trường user nhập (`user`)
 
 | Trường | Nhãn | Kiểu | Ghi chú |
 |---|---|---|---|
-| `hd_so` | Số hợp đồng (phần trước "– QĐ …", vd "05/ABC 2026") | text | |
+| `hd_so` | Số hợp đồng đầy đủ (vd "05/ABC 2026 – QĐ 99") | text | user nhập cả số; bỏ `hd_so_day_du` (chốt 2026-12-14) |
 | `hd_ngay_ky` | Ngày ký hợp đồng | date | ≥ `ttk_ngay` |
 | `hd_hieu_luc` | Ngày hợp đồng có hiệu lực | date | gợi ý = `hd_ngay_ky` |
 | `thoi_han_thanh_toan` | Thời hạn thanh toán (vd "90 ngày") | text | điền ở Điều 5 mục 3 **và** ĐKC 15.1 (chốt 2026-12-13) |
 | `thoi_gian_thang` | Thời gian thực hiện (tháng) | number | gợi ý từ thư chấp thuận ("tối đa 36 tháng") |
-| `uq_so`, `uq_ngay` | Giấy ủy quyền ký HĐ | text, date | tuỳ chọn; trống → hỏi "xoá đoạn này?" |
 
 ### 20.5 Trường suy ra (`derived`)
 
+Không hiện ở bước 2 (bỏ nhóm "Tự tính", chốt 2026-12-14); vẫn tự tính và điền, xem/ghi đè ở bước 4.
+
 | Trường | Công thức |
 |---|---|
-| `hd_so_day_du` | `concat(hd_so, " – QĐ ", qd_so)` |
 | `hd_tu_ngay` / `hd_den_ngay` | `hd_ngay_ky` / `hd_ngay_ky + thoi_gian_thang tháng − 1 ngày` |
 | `gia_hd` | `sum(ds_thuoc.thanh_tien)`; bằng chữ = part `words` của `gia_hd` (không cần trường riêng) |
 
@@ -907,7 +938,7 @@ Kiểm: `ben_b_ten` ≈ `nha_thau_ten` (thư chấp thuận) — khác → Cản
 | Chỗ (trích) | Loại | Trường | Màu khi điền thử |
 |---|---|---|---|
 | "TP X, ngày 17 tháng 11 năm 2026" | giá trị cũ | `hd_ngay_ky` (part `text`) | vàng |
-| "Hợp đồng số: 05/ABC 2026 – QĐ 99" | giá trị cũ | `hd_so_day_du` | vàng |
+| "Hợp đồng số: 05/ABC 2026 – QĐ 99" | giá trị cũ | `hd_so` | vàng |
 | "(Mã hiệu: ABC.23.05)" ở dòng Gói thầu | giá trị cũ sai | `ma_hieu` | xanh |
 | "Căn cứ Quyết định số 88/QĐ-ABC ngày 30/9/2026" | giá trị cũ | `qd_so`, `qd_ngay` | xanh |
 | (cùng đoạn) "…trao thỏa thuận khung số …… ngày ….. tháng ….. năm 2026" | chỗ trống | `tct_so`/`tct_ky_hieu`, `tct_ngay` (d, m) | xanh |
@@ -921,7 +952,7 @@ Kiểm: `ben_b_ten` ≈ `nha_thau_ten` (thư chấp thuận) — khác → Cản
 | Điều 5: "3. Thời hạn thanh toán: … trong vòng 90 ngày" | giá trị cũ (mẫu tô sẵn) | `thoi_han_thanh_toan` | vàng |
 | Điều 7: "Từ ngày 17/11/2026 đến ngày 16/11/2029" | giá trị cũ | `hd_tu_ngay`, `hd_den_ngay` | vàng |
 | Điều 8: "Hợp đồng có hiệu lực kể từ ngày …" | chỗ trống | `hd_hieu_luc` | vàng |
-| Phụ lục: "(Kèm theo hợp đồng số     , ngày   tháng   năm 2026)" | khoảng trắng | `hd_so_day_du`, `hd_ngay_ky` (d, m) | vàng |
+| Phụ lục: "(Kèm theo hợp đồng số     , ngày   tháng   năm 2026)" | khoảng trắng | `hd_so`, `hd_ngay_ky` (d, m) | vàng |
 | Phụ lục: bảng 12 cột, dòng mẫu "1", dòng "Tổng cộng" | bảng lặp | `ds_thuoc`, `gia_hd` | vàng (TODO Excel) |
 | ĐKC 1.3: "Nhà thầu: Công ty …." | chỗ trống | `ben_b_ten` | xanh |
 | ĐKC 13.1: "Giá hợp đồng: ……. VNĐ (Bằng chữ:…….)" | chỗ trống | `gia_hd` (part `num`, `words`) | vàng (TODO Excel) |
@@ -980,6 +1011,9 @@ Thành tiền (VND) · Thành tiền tùy chọn mua thêm (VND) · Đơn vị q
 
 **Lọc dòng cho hợp đồng:** Tên cơ sở y tế = Bên A của mẫu (so không dấu, không phân biệt hoa thường), hoặc Mã KCB của Bên A
 (chắc hơn). **[MẶC ĐỊNH]** v1 lọc theo tên; Mã KCB là trường `user` tuỳ chọn, có thì lọc theo mã — TODO nguồn cố định. Tuỳ chọn thêm: Số hiệu phần thuộc gói thầu.
+**Chốt 2026-12-14:** bỏ trường nhập tay `ma_kcb` và bộ lọc mặc định `{{ma_kcb}}`. Không lọc mặc định; user thêm điều kiện
+(vd Mã KCB = …) ở khung Excel bước 2 — cấu hình được nhớ theo bộ trường (`fill.lists`). Cấu hình cũ có `{{tên}}` trỏ tới trường
+không còn → tự bỏ điều kiện đó khi nạp.
 
 **Đọc tiêu đề 2 tầng:** user chọn dòng tiêu đề cuối (dòng có "Tên cơ sở y tế"); tên cột = tầng trên + tầng dưới nếu ô tầng
 trên gộp. Ghép cột theo tên tiêu đề (không theo vị trí) để chịu được Excel thêm/bớt cột Đợt.

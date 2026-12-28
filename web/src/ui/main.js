@@ -58,7 +58,11 @@
     }
     if (state.current === "fill" && state.tabs.fill) {
       const f = state.tabs.fill.fileInfo();
-      if (!f) { sb.append(pill("sb-pdf sb-muted", D.icon("file"), "Chưa chọn file Word mẫu", "")); return; }
+      if (!f) {
+        sb.append(pill("sb-pdf sb-muted", D.icon("file"), "Chưa chọn file Word mẫu", ""),
+          pill("sb-pdf" + (aiState().on ? "" : " sb-muted"), D.icon("shield"), "AI:", aiState().text));
+        return;
+      }
       sb.append(
         pill("sb-pdf sb-name", D.icon("file"), "Mẫu:", f.name),
         pill("sb-pdf", D.icon("pdf"), "PDF:", String(f.pdfs)),

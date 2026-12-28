@@ -2,7 +2,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const TX = require("./load.cjs")({ groups: ["core", "app"], verbose: false });
+const TX = require("./load.cjs")({ groups: ["core", "app"], verbose: false, seed: "golden" });
 
 test("updateProducts: sửa hoạt chất/hàm lượng -> bóc tách lại, đối chiếu theo dữ liệu mới", async () => {
   await TX.app.init({ storage: "memory", force: true });
